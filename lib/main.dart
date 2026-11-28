@@ -7,7 +7,6 @@ import 'package:usb_serial/usb_serial.dart';
 
 import 'xlib.dart';
 
-
 void main() => runApp(const MyApp());
 
 Color _withAlpha(Color color, double opacity) =>
@@ -16,6 +15,112 @@ Color _withAlpha(Color color, double opacity) =>
 int _safeDivisions(double min, double max, int desired) {
   if (!min.isFinite || !max.isFinite || max <= min) return 1;
   return desired.clamp(1, 2000);
+}
+
+// ==========================================
+// ИНСПЕКТОР USB HOST (КАНАЛ xfire/usb_host)
+// ==========================================
+class HostUsbInspector {
+  HostUsbInspector._() {
+    _hostChannel.setMethodCallHandler(_handleNativeCall);
+  }
+
+  static final HostUsbInspector instance = HostUsbInspector._();
+
+  static const MethodChannel _hostChannel = MethodChannel('xfire/usb_host');
+
+  final List<String> hostErrors = <String>[];
+  final StreamController<String> _eventsController =
+      StreamController<String>.broadcast();
+
+  Map<String, dynamic>? lastDump;
+  bool hasUsbHostFeature = true;
+  bool? lastPermissionGranted;
+  List> devices = const >[];
+
+  Stream<String> get eventsStream => _eventsController.stream;
+
+  void _pushError(String line) {
+    if (!hostErrors.contains(line)) {
+      hostErrors.add(line);
+      if (hostErrors.length > 100) {
+        hostErrors.removeRange(0, hostErrors.length - 100);
+      }
+    }
+    SerialService.appendLog(">> $line\n");
+    if (!_eventsController.isClosed) {
+      _eventsController.add(line);
+    }
+  }
+
+  Future<void> _handleNativeCall(MethodCall call) async {
+    switch (call.method) {
+      case 'onHostError':
+        final args =
+            Map<String, dynamic>.from(call.arguments as Map? ?? const {});
+        final tag = (args['tag'] ?? 'HOST').toString();
+        final message = (args['message'] ?? '').toString();
+        _pushError("[$tag] $message");
+        break;
+
+      case 'onBusEvent':
+        final args =
+            Map<String, dynamic>.from(call.arguments as Map? ?? const {});
+        final event = (args['event'] ?? 'EVENT').toString();
+        final devDesc = (args['device'] ?? '').toString();
+        final granted = args['granted'];
+        final suffix = granted != null ? " (granted=$granted)" : "";
+        final line = "[HOST_BUS] $event: $devDesc$suffix";
+        SerialService.appendLog(">> $line\n");
+        if (!_eventsController.isClosed) {
+          _eventsController.add(line);
+        }
+        await scanAll(reason: 'bus_$event');
+        break;
+    }
+  }
+
+  Future?> scanAll({String reason = 'manual'}) async {
+    try {
+      final raw = await _hostChannel.invokeMethod<dynamic>('getHostBusDump');
+      if (raw is! Map) return lastDump;
+      final dump = Map<String, dynamic>.from(raw);
+      lastDump = dump;
+
+      hasUsbHostFeature = dump['hasUsbHostFeature'] == true;
+      lastPermissionGranted = dump['lastPermissionGranted'] as bool?;
+
+      final rawDevs = (dump['devices'] as List?) ?? const [];
+      devices = rawDevs
+          .whereType()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+
+      final nativeErrors = (dump['errors'] as List?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const <String>[];
+      for (final err in nativeErrors) {
+        _pushError(err);
+      }
+
+      return dump;
+    } on PlatformException catch (e) {
+      _pushError(
+          "[HOST_DUMP] PlatformException (${e.code}): ${e.message ?? ''}");
+      return lastDump;
+    } catch (e) {
+      _pushError("[HOST_DUMP] Ошибка опроса шины: $e");
+      return lastDump;
+    }
+  }
+
+  Future<void> clearErrors() async {
+    hostErrors.clear();
+    try {
+      await _hostChannel.invokeMethod<bool>('clearHostErrors');
+    } catch (_) {}
+  }
 }
 
 class MyApp extends StatelessWidget {
@@ -242,6 +347,7 @@ class MainContainer extends StatefulWidget {
 class _MainContainerState extends State<MainContainer> {
   int _currentIndex = 0;
   StreamSubscription<String>? _logSub;
+  StreamSubscription<String>? _hostEventSub;
   StreamSubscription<UsbEvent>? _usbEventSub;
 
   final List<Widget> _tabs = const [
@@ -265,11 +371,18 @@ class _MainContainerState extends State<MainContainer> {
   @override
   void initState() {
     super.initState();
+    unawaited(HostUsbInspector.instance.scanAll(reason: 'init'));
+
     _logSub = SerialService.logController.stream.listen((_) {
       if (mounted) setState(() {});
     });
 
+    _hostEventSub = HostUsbInspector.instance.eventsStream.listen((_) {
+      if (mounted) setState(() {});
+    });
+
     _usbEventSub = UsbSerial.usbEventStream?.listen((UsbEvent event) async {
+      unawaited(HostUsbInspector.instance.scanAll(reason: 'usb_serial_stream'));
       if (event.event == UsbEvent.ACTION_USB_DETACHED &&
           SerialService.isConnected) {
         final detachedId = event.device?.deviceId;
@@ -285,6 +398,7 @@ class _MainContainerState extends State<MainContainer> {
   @override
   void dispose() {
     _logSub?.cancel();
+    _hostEventSub?.cancel();
     _usbEventSub?.cancel();
     super.dispose();
   }
@@ -357,6 +471,7 @@ class _MainContainerState extends State<MainContainer> {
     }
 
     try {
+      await HostUsbInspector.instance.scanAll(reason: 'before_serial_connect');
       List<UsbDevice> devices = await UsbSerial.listDevices();
       if (devices.isEmpty) {
         await Future.delayed(const Duration(milliseconds: 200));
@@ -1159,8 +1274,8 @@ class _ProfilesTabState extends State<ProfilesTab> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                _calcResultRow(
-                    "Тяговооруженность (TWR):", "${optimal['twr']} : 1", Colors.white),
+                _calcResultRow("Тяговооруженность (TWR):",
+                    "${optimal['twr']} : 1", Colors.white),
                 _calcResultRow(
                   "Газ висения\n(Hover Throttle):",
                   "${optimal['hover_throttle']} %",
@@ -1525,7 +1640,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      "Проверка портов и шины (возможные помехи):",
+                      "Проверка портов и шины (ошибки хоста и помехи):",
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.bold,
@@ -1712,7 +1827,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      "Обнаруженные USB устройства на шине:",
+                      "Обнаруженные USB устройства на шине (Kotlin Host):",
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
@@ -1886,10 +2001,29 @@ class _SettingsTabState extends State<SettingsTab> {
   List<String> _portConflictWarnings = [];
   bool _isScanningDfuUsb = false;
   bool _isDfuRunning = false;
+  StreamSubscription<String>? _hostEventsSub;
 
   @override
   void initState() {
     super.initState();
+    _hostEventsSub = HostUsbInspector.instance.eventsStream.listen((line) {
+      if (!mounted) return;
+      final isErr = line.contains("USB_") ||
+          line.contains("DFU_") ||
+          line.contains("HOST_DUMP") ||
+          line.contains("отклонено") ||
+          line.contains("не поддерживает") ||
+          line.contains("Ошибка");
+      if (isErr || _isDfuRunning) {
+        _recordDfuLog(
+          isErr ? "HOST_ERR" : "HOST_BUS",
+          line,
+          _dfuProgress,
+          isError: isErr,
+        );
+      }
+    });
+
     if (!_isDfuRunning &&
         SerialService.isConnected &&
         SerialService.usbPort != null) {
@@ -1899,6 +2033,7 @@ class _SettingsTabState extends State<SettingsTab> {
 
   @override
   void dispose() {
+    _hostEventsSub?.cancel();
     if (!_isDfuRunning &&
         SerialService.isConnected &&
         SerialService.usbPort != null) {
@@ -1980,6 +2115,7 @@ class _SettingsTabState extends State<SettingsTab> {
   Future<(List<String>, List<String>)> _inspectBusAndConflicts(
       List<UsbDevice> devices) async {
     final warnings = <String>[];
+    await HostUsbInspector.instance.scanAll(reason: 'dfu_inspect');
 
     if (SerialService.isConnected ||
         SerialService.usbPort != null ||
@@ -1992,9 +2128,71 @@ class _SettingsTabState extends State<SettingsTab> {
       warnings.add("SerialService занят (isBusy=true) — нажмите «Сброс Serial».");
     }
 
-    if (devices.isEmpty) {
+    if (!HostUsbInspector.instance.hasUsbHostFeature) {
+      warnings.add("Android не сообщает поддержку FEATURE_USB_HOST.");
+    }
+
+    final hostDevs = HostUsbInspector.instance.devices;
+    for (final err in HostUsbInspector.instance.hostErrors) {
+      warnings.add(err);
+    }
+
+    if (hostDevs.isEmpty && devices.isEmpty) {
       warnings.add("На USB-шине нет ни одного устройства.");
       return (["• USB устройства не найдены"], warnings);
+    }
+
+    if (hostDevs.isNotEmpty) {
+      if (hostDevs.length > 1) {
+        warnings.add(
+          "На шине подключено сразу ${hostDevs.length} USB-устройств — оставьте только плату STM32 в режиме DFU.",
+        );
+      }
+
+      final dfuCount = hostDevs.where((d) {
+        final vid = (d['vendorId'] as num?)?.toInt();
+        final pid = (d['productId'] as num?)?.toInt();
+        return vid == 0x0483 && pid == 0xDF11;
+      }).length;
+
+      if (dfuCount == 0) {
+        warnings.add(
+            "Устройство STM32 ROM DFU (VID 0x0483, PID 0xDF11) не найдено.");
+      } else if (dfuCount > 1) {
+        warnings.add(
+            "Найдено сразу $dfuCount устройств с PID 0xDF11 — оставьте только одно.");
+      }
+
+      final summary = hostDevs.map((d) {
+        final vid = (d['vendorId'] as num?)?.toInt() ?? 0;
+        final pid = (d['productId'] as num?)?.toInt() ?? 0;
+        final vidHex = (d['vidHex'] as String?) ??
+            "0x${vid.toRadixString(16).padLeft(4, '0').toUpperCase()}";
+        final pidHex = (d['pidHex'] as String?) ??
+            "0x${pid.toRadixString(16).padLeft(4, '0').toUpperCase()}";
+        final hasPerm = d['hasPermission'] == true;
+        final intfSummary = (d['interfaces'] as String?) ?? "";
+        final isStmDfu = vid == 0x0483 && pid == 0xDF11;
+        final isStmCdc = vid == 0x0483 && pid == 0x5740;
+        if (!isStmDfu) {
+          warnings.add(
+            "Устройство не в DFU: ${d['productName'] ?? d['deviceName']} (VID:$vidHex PID:$pidHex, id=${d['deviceId']}).",
+          );
+        }
+        final modeTag = isStmDfu
+            ? "[STM32 ROM DFU — OK]"
+            : (isStmCdc
+                ? "[STM32 CDC/Serial — НЕ DFU]"
+                : "[Другое USB-устройство]");
+        final name = ((d['productName'] as String?)?.trim().isNotEmpty == true)
+            ? (d['productName'] as String).trim()
+            : (d['deviceName']?.toString() ?? "USB");
+        final permTag = hasPerm ? "PERM:OK" : "PERM:NO";
+        final ifTag = intfSummary.isNotEmpty ? " | $intfSummary" : "";
+        return "• $name (id=${d['deviceId']}) | VID:$vidHex PID:$pidHex $modeTag [$permTag]$ifTag";
+      }).toList();
+
+      return (summary, warnings);
     }
 
     if (devices.length > 1) {
@@ -2002,15 +2200,11 @@ class _SettingsTabState extends State<SettingsTab> {
         "На шине подключено сразу ${devices.length} USB-устройств — оставьте только плату STM32 в режиме DFU.",
       );
     }
-
     final dfuCount =
         devices.where((d) => d.vid == 0x0483 && d.pid == 0xDF11).length;
     if (dfuCount == 0) {
       warnings.add(
           "Устройство STM32 ROM DFU (VID 0x0483, PID 0xDF11) не найдено.");
-    } else if (dfuCount > 1) {
-      warnings.add(
-          "Найдено сразу $dfuCount устройств с PID 0xDF11 — оставьте только одно.");
     }
 
     final summary = devices.map((d) {
@@ -2021,15 +2215,7 @@ class _SettingsTabState extends State<SettingsTab> {
           ? "0x${d.pid!.toRadixString(16).padLeft(4, '0').toUpperCase()}"
           : "----";
       final isStmDfu = d.vid == 0x0483 && d.pid == 0xDF11;
-      final isStmCdc = d.vid == 0x0483 && d.pid == 0x5740;
-      if (!isStmDfu) {
-        warnings.add(
-          "Устройство не в DFU: ${d.productName ?? d.deviceName} (VID:$vidHex PID:$pidHex, id=${d.deviceId}).",
-        );
-      }
-      final modeTag = isStmDfu
-          ? "[STM32 ROM DFU — OK]"
-          : (isStmCdc ? "[STM32 CDC/Serial — НЕ DFU]" : "[Другое USB-устройство]");
+      final modeTag = isStmDfu ? "[STM32 ROM DFU — OK]" : "[Другое USB]";
       final name = (d.productName != null && d.productName!.trim().isNotEmpty)
           ? d.productName!.trim()
           : d.deviceName;
@@ -2052,8 +2238,10 @@ class _SettingsTabState extends State<SettingsTab> {
       });
       _recordDfuLog(
         "PORT_CHECK",
-        "Устройств: ${devices.length}, предупреждений: ${warnings.length}. ${warnings.isEmpty ? 'Конфликтов нет' : warnings.join(' ; ')}",
+        "Устройств: ${summary.length}, предупреждений/ошибок: ${warnings.length}. ${warnings.isEmpty ? 'Конфликтов нет' : warnings.join(' ; ')}",
         _dfuProgress,
+        isError: warnings.any(
+            (w) => w.startsWith("[USB_") || w.startsWith("[DFU_")),
       );
     } catch (e) {
       _recordDfuLog(
@@ -3859,8 +4047,10 @@ class _SettingsTabState extends State<SettingsTab> {
               onScanUsb: _scanDfuDevicesManually,
               onForceReleaseSerial: _forceReleaseSerial,
               onClearLog: () {
+                unawaited(HostUsbInspector.instance.clearErrors());
                 setState(() {
                   _dfuEntries.clear();
+                  _portConflictWarnings = [];
                   _dfuStatus = DfuDiagStatus.idle;
                   _dfuStage = "Готов к прошивке";
                   _dfuFailureStage = null;
@@ -4637,24 +4827,33 @@ class _RadioTabState extends State<RadioTab> {
             ),
           ],
         ),
-        DipoleAntennaBlock(
-          hasProtectiveSleeve: _hasProtectiveSleeve,
-          sleeveThicknessMm: _sleeveThicknessMm,
-          dipoleTubeDiameterMm: _dipoleTubeDiameterMm,
-          dipoleTopWireSqMm: _dipoleTopWireSqMm,
-          antResults: antResults,
-          onSleeveToggle: (v) => setState(() => _hasProtectiveSleeve = v),
-          onSleeveThickChanged: (v) => setState(() => _sleeveThicknessMm = v),
-          onTubeDiamChanged: (v) => setState(() => _dipoleTubeDiameterMm = v),
-          onTopWireChanged: (v) => setState(() => _dipoleTopWireSqMm = v),
-        ),
-        KharchenkoAntennaBlock(
-          kharchenkoWireSqMm: _kharchenkoWireSqMm,
-          antResults: antResults,
-          onKharcChanged: (v) => setState(() => _kharchenkoWireSqMm = v),
+        XFireExpansionCard(
+          title: "Калькулятор антенн",
+          subtitle: "Диполь и антенна Харченко\nпо частоте резервного канала",
+          icon: Icons.straighten_rounded,
+          children: [
+            DipoleAntennaBlock(
+              hasProtectiveSleeve: _hasProtectiveSleeve,
+              sleeveThicknessMm: _sleeveThicknessMm,
+              dipoleTubeDiameterMm: _dipoleTubeDiameterMm,
+              dipoleTopWireSqMm: _dipoleTopWireSqMm,
+              antResults: antResults,
+              onSleeveToggle: (v) => setState(() => _hasProtectiveSleeve = v),
+              onSleeveThickChanged: (v) =>
+                  setState(() => _sleeveThicknessMm = v),
+              onTubeDiamChanged: (v) =>
+                  setState(() => _dipoleTubeDiameterMm = v),
+              onTopWireChanged: (v) => setState(() => _dipoleTopWireSqMm = v),
+            ),
+            KharchenkoAntennaBlock(
+              kharchenkoWireSqMm: _kharchenkoWireSqMm,
+              antResults: antResults,
+              onKharcChanged: (v) => setState(() => _kharchenkoWireSqMm = v),
+            ),
+          ],
         ),
         XFireResetCard(
-          hint: "Сброс всех параметров радиоканала\nи антенн",
+          hint: "Сброс всех настроек RTX\nк заводским (default)",
           onReset: _resetAllRadio,
         ),
         const SizedBox(height: 24),
@@ -4664,7 +4863,7 @@ class _RadioTabState extends State<RadioTab> {
 }
 
 // ==========================================
-// ВКЛАДКА 4: ТЕРМИНАЛ CLI
+// ВКЛАДКА 5: ТЕРМИНАЛ CLI
 // ==========================================
 class TerminalTab extends StatefulWidget {
   const TerminalTab({super.key});
@@ -4675,15 +4874,26 @@ class TerminalTab extends StatefulWidget {
 
 class _TerminalTabState extends State<TerminalTab> {
   final TextEditingController _cmdController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  String _displayedLog = "";
   StreamSubscription<String>? _logSub;
-  String _displayLog = "";
 
   @override
   void initState() {
     super.initState();
-    _displayLog = SerialService.terminalLog;
-    _logSub = SerialService.logController.stream.listen((fullLog) {
-      if (mounted) setState(() => _displayLog = fullLog);
+    _displayedLog = SerialService.terminalLog;
+    _logSub = SerialService.logController.stream.listen((logText) {
+      if (!mounted) return;
+      setState(() => _displayedLog = logText);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scrollController.hasClients) {
+          _scrollController.animateTo(
+            _scrollController.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 150),
+            curve: Curves.easeOut,
+          );
+        }
+      });
     });
   }
 
@@ -4691,84 +4901,101 @@ class _TerminalTabState extends State<TerminalTab> {
   void dispose() {
     _logSub?.cancel();
     _cmdController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
-  Future<void> _send() async {
-    final text = _cmdController.text.trim();
-    if (text.isEmpty) return;
+  Future<void> _sendCmd() async {
+    final cmd = _cmdController.text.trim();
+    if (cmd.isEmpty) return;
     _cmdController.clear();
-    await SerialService.sendCommand(text);
+    await SerialService.sendCommand(cmd);
   }
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.all(14.0),
+      padding: const EdgeInsets.all(11.0),
       child: Column(
         children: [
           Row(
             children: [
               Expanded(
-                child: TextField(
-                  controller: _cmdController,
-                  style: const TextStyle(fontSize: 17, fontFamily: 'monospace'),
-                  decoration: const InputDecoration(
-                      hintText: "Команда (help, info, save)..."),
-                  onSubmitted: (_) => _send(),
+                child: Text(
+                  SerialService.isConnected
+                      ? "CLI ПОДКЛЮЧЁН: ${SerialService.activeDevice?.productName ?? 'USB'}"
+                      : "CLI ОТКЛЮЧЁН (локальный лог)",
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: SerialService.isConnected
+                        ? Colors.greenAccent
+                        : Colors.amberAccent,
+                    fontFamily: 'monospace',
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blueAccent,
-                  foregroundColor: Colors.white,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                ),
-                onPressed: _send,
-                child: const Text(
-                  "SEND",
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-              ),
-              const SizedBox(width: 6),
               IconButton(
-                icon: const Icon(Icons.delete_outline,
-                    color: Colors.white70, size: 26),
-                onPressed: () {
-                  SerialService.clearLog();
-                  if (mounted) setState(() => _displayLog = "");
-                },
                 tooltip: "Очистить лог",
+                onPressed: SerialService.clearLog,
+                icon: const Icon(Icons.delete_sweep, color: Colors.white70),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
           Expanded(
             child: Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Colors.black,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: Colors.white12),
               ),
               child: SingleChildScrollView(
-                reverse: true,
+                controller: _scrollController,
                 child: SelectableText(
-                  _displayLog.isEmpty
-                      ? "Терминал готов. Подключите контроллер\nчерез USB OTG для обмена командами."
-                      : _displayLog,
+                  _displayedLog.isEmpty
+                      ? "Ожидание вывода CLI / логов..."
+                      : _displayedLog,
                   style: const TextStyle(
                     fontFamily: 'monospace',
-                    fontSize: 15,
+                    fontSize: 13,
                     color: Colors.greenAccent,
-                    height: 1.45,
+                    height: 1.35,
                   ),
                 ),
               ),
             ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _cmdController,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 15),
+                  decoration: const InputDecoration(
+                    hintText: "Команда CLI (например: info, save, test_rtx)",
+                  ),
+                  onSubmitted: (_) => _sendCmd(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: _sendCmd,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.blueAccent,
+                  foregroundColor: Colors.white,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                ),
+                child: const Text(
+                  "Отпр.",
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
           ),
         ],
       ),
