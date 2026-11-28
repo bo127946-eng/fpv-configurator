@@ -17,9 +17,6 @@ int _safeDivisions(double min, double max, int desired) {
   return desired.clamp(1, 2000);
 }
 
-// ==========================================
-// ИНСПЕКТОР USB HOST (КАНАЛ xfire/usb_host)
-// ==========================================
 class HostUsbInspector {
   HostUsbInspector._() {
     _hostChannel.setMethodCallHandler(_handleNativeCall);
@@ -29,14 +26,13 @@ class HostUsbInspector {
 
   static const MethodChannel _hostChannel = MethodChannel('xfire/usb_host');
 
-  final List<String> hostErrors = <String>[];
-  final StreamController<String> _eventsController =
-      StreamController<String>.broadcast();
+  final hostErrors = <String>[];
+  final _eventsController = StreamController<String>.broadcast();
 
-  Map<String, dynamic>? lastDump;
+  Map? lastDump;
   bool hasUsbHostFeature = true;
   bool? lastPermissionGranted;
-  List> devices = const >[];
+  var devices = const [];
 
   Stream<String> get eventsStream => _eventsController.stream;
 
@@ -56,16 +52,14 @@ class HostUsbInspector {
   Future<void> _handleNativeCall(MethodCall call) async {
     switch (call.method) {
       case 'onHostError':
-        final args =
-            Map<String, dynamic>.from(call.arguments as Map? ?? const {});
+        final args = Map.from(call.arguments as Map? ?? const {});
         final tag = (args['tag'] ?? 'HOST').toString();
         final message = (args['message'] ?? '').toString();
         _pushError("[$tag] $message");
         break;
 
       case 'onBusEvent':
-        final args =
-            Map<String, dynamic>.from(call.arguments as Map? ?? const {});
+        final args = Map.from(call.arguments as Map? ?? const {});
         final event = (args['event'] ?? 'EVENT').toString();
         final devDesc = (args['device'] ?? '').toString();
         final granted = args['granted'];
@@ -80,28 +74,28 @@ class HostUsbInspector {
     }
   }
 
-  Future?> scanAll({String reason = 'manual'}) async {
+  Future scanAll({String reason = 'manual'}) async {
     try {
-      final raw = await _hostChannel.invokeMethod<dynamic>('getHostBusDump');
+      final raw = await _hostChannel.invokeMethod('getHostBusDump');
       if (raw is! Map) return lastDump;
-      final dump = Map<String, dynamic>.from(raw);
+      final dump = Map.from(raw);
       lastDump = dump;
 
       hasUsbHostFeature = dump['hasUsbHostFeature'] == true;
       lastPermissionGranted = dump['lastPermissionGranted'] as bool?;
 
       final rawDevs = (dump['devices'] as List?) ?? const [];
-      devices = rawDevs
-          .whereType()
-          .map((item) => Map<String, dynamic>.from(item))
-          .toList();
+      final parsedDevs = [];
+      for (final item in rawDevs) {
+        if (item is Map) {
+          parsedDevs.add(Map.from(item));
+        }
+      }
+      devices = parsedDevs;
 
-      final nativeErrors = (dump['errors'] as List?)
-              ?.map((e) => e.toString())
-              .toList() ??
-          const <String>[];
+      final nativeErrors = (dump['errors'] as List?) ?? const [];
       for (final err in nativeErrors) {
-        _pushError(err);
+        _pushError(err.toString());
       }
 
       return dump;
@@ -118,7 +112,7 @@ class HostUsbInspector {
   Future<void> clearErrors() async {
     hostErrors.clear();
     try {
-      await _hostChannel.invokeMethod<bool>('clearHostErrors');
+      await _hostChannel.invokeMethod('clearHostErrors');
     } catch (_) {}
   }
 }
@@ -166,8 +160,8 @@ class XFireDropdownCard extends StatelessWidget {
   final String title;
   final String commandName;
   final int value;
-  final Map<int, String> options;
-  final ValueChanged<int> onChanged;
+  final Map options;
+  final ValueChanged onChanged;
 
   const XFireDropdownCard({
     super.key,
@@ -240,7 +234,7 @@ class XFireDropdownCard extends StatelessWidget {
                 border: Border.all(color: Colors.white12),
               ),
               child: DropdownButtonHideUnderline(
-                child: DropdownButton<int>(
+                child: DropdownButton(
                   value: safeValue,
                   isExpanded: true,
                   dropdownColor: const Color(0xFF242428),
@@ -251,10 +245,10 @@ class XFireDropdownCard extends StatelessWidget {
                     size: 26,
                   ),
                   items: items.map((entry) {
-                    return DropdownMenuItem<int>(
+                    return DropdownMenuItem(
                       value: entry.key,
                       child: Text(
-                        entry.value,
+                        entry.value.toString(),
                         style: const TextStyle(
                           fontSize: 16,
                           color: Colors.white,
@@ -340,9 +334,9 @@ class MainContainer extends StatefulWidget {
 
 class _MainContainerState extends State<MainContainer> {
   int _currentIndex = 0;
-  StreamSubscription<String>? _logSub;
-  StreamSubscription<String>? _hostEventSub;
-  StreamSubscription<UsbEvent>? _usbEventSub;
+  StreamSubscription? _logSub;
+  StreamSubscription? _hostEventSub;
+  StreamSubscription? _usbEventSub;
 
   final List<Widget> _tabs = const [
     InfoConnectionTab(),
@@ -353,7 +347,7 @@ class _MainContainerState extends State<MainContainer> {
     TerminalTab(),
   ];
 
-  final List<String> _tabNames = const [
+  final _tabNames = const [
     "Инфо",
     "Полетный контроллер FC",
     "Пульт RC",
@@ -397,8 +391,8 @@ class _MainContainerState extends State<MainContainer> {
     super.dispose();
   }
 
-  Future<UsbDevice?> _pickUsbDevice(List<UsbDevice> devices) async {
-    if (devices.length == 1) return devices.first;
+  Future<UsbDevice?> _pickUsbDevice(List devices) async {
+    if (devices.length == 1) return devices.first as UsbDevice;
     return showDialog<UsbDevice>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -419,7 +413,7 @@ class _MainContainerState extends State<MainContainer> {
             itemCount: devices.length,
             separatorBuilder: (_, __) => const Divider(color: Colors.white12),
             itemBuilder: (_, index) {
-              final d = devices[index];
+              final d = devices[index] as UsbDevice;
               final label =
                   (d.productName != null && d.productName!.trim().isNotEmpty)
                       ? "${d.productName} (${d.deviceName})"
@@ -466,7 +460,7 @@ class _MainContainerState extends State<MainContainer> {
 
     try {
       await HostUsbInspector.instance.scanAll(reason: 'before_serial_connect');
-      List<UsbDevice> devices = await UsbSerial.listDevices();
+      var devices = await UsbSerial.listDevices();
       if (devices.isEmpty) {
         await Future.delayed(const Duration(milliseconds: 200));
         devices = await UsbSerial.listDevices();
@@ -485,10 +479,10 @@ class _MainContainerState extends State<MainContainer> {
       }
 
       if (!mounted) return;
-      final UsbDevice? chosen = await _pickUsbDevice(devices);
+      final chosen = await _pickUsbDevice(devices);
       if (chosen == null || !mounted) return;
 
-      final bool connected = await SerialService.connectDevice(
+      final connected = await SerialService.connectDevice(
         chosen,
         baudRate: 115200,
         autoDisconnectIfSame: false,
@@ -620,7 +614,7 @@ class InfoConnectionTab extends StatefulWidget {
 }
 
 class _InfoConnectionTabState extends State<InfoConnectionTab> {
-  List<DocSection> _sections = [];
+  var _sections = <DocSection>[];
   bool _isLoading = true;
 
   @override
@@ -631,13 +625,13 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
 
   Future<void> _loadDocumentation() async {
     try {
-      final String fileContent = await rootBundle.loadString('assets/doc.txt');
-      final List<DocSection> parsedSections = [];
-      final RegExp regExp =
+      final fileContent = await rootBundle.loadString('assets/doc.txt');
+      final parsedSections = <DocSection>[];
+      final regExp =
           RegExp(r'/([^/]+)/\s*\[([^\]]*)\]', multiLine: true, dotAll: true);
       for (final match in regExp.allMatches(fileContent)) {
-        final String title = match.group(1)?.trim() ?? '';
-        final String content = match.group(2)?.trim() ?? '';
+        final title = match.group(1)?.trim() ?? '';
+        final content = match.group(2)?.trim() ?? '';
         if (title.isNotEmpty) {
           parsedSections.add(DocSection(title: title, content: content));
         }
@@ -664,10 +658,10 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
   }
 
   List<Widget> _buildContentWidgets(String rawContent) {
-    final List<Widget> widgets = [];
-    final RegExp imgRegex = RegExp(r'\b(img\d+)\b', caseSensitive: false);
-    int lastMatchEnd = 0;
-    for (final Match match in imgRegex.allMatches(rawContent)) {
+    final widgets = <Widget>[];
+    final imgRegex = RegExp(r'\b(img\d+)\b', caseSensitive: false);
+    var lastMatchEnd = 0;
+    for (final match in imgRegex.allMatches(rawContent)) {
       if (match.start > lastMatchEnd) {
         widgets.add(
           Text(
@@ -683,7 +677,7 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
         );
         widgets.add(const SizedBox(height: 10));
       }
-      final String imgTag = match.group(1)!.toLowerCase();
+      final imgTag = match.group(1)!.toLowerCase();
       widgets.add(
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8.0),
@@ -881,8 +875,8 @@ class _ProfilesTabState extends State<ProfilesTab> {
   void _normalizeDependentRanges() {
     _propPitch = _propPitch.clamp(_minPitch, _maxPitch);
     _motorKv = _motorKv.clamp(_minKv, _maxKv);
-    final double minRint = _batteryCells * 3.0;
-    final double maxRint = _batteryCells * 30.0;
+    final minRint = _batteryCells * 3.0;
+    final maxRint = _batteryCells * 30.0;
     _totalRintMohm = _totalRintMohm.clamp(minRint, maxRint);
   }
 
@@ -918,126 +912,120 @@ class _ProfilesTabState extends State<ProfilesTab> {
     return Colors.redAccent;
   }
 
-  Map<String, dynamic> calculateOptimalSettings() {
-    final double ocVoltageFresh = _batteryCells * 4.2;
-    final double ocVoltageNominal = _batteryCells * 3.7;
-    const double cutoffLoadVoltagePerCell = 3.3;
+  Map calculateOptimalSettings() {
+    final ocVoltageFresh = _batteryCells * 4.2;
+    final ocVoltageNominal = _batteryCells * 3.7;
+    const cutoffLoadVoltagePerCell = 3.3;
 
-    final double totalWeightKg = _auwGrams / 1000.0;
-    final double rInt = (_totalRintMohm / 1000.0).clamp(
+    final totalWeightKg = _auwGrams / 1000.0;
+    final rInt = (_totalRintMohm / 1000.0).clamp(
       (_batteryCells * 3.0) / 1000.0,
       (_batteryCells * 30.0) / 1000.0,
     );
-    const double etaEsc = 0.96;
-    const double etaMotor = 0.80;
+    const etaEsc = 0.96;
+    const etaMotor = 0.80;
 
-    final double pitchFactor = _propPitch / 4.5;
-    final double bladeFactor = _bladesCount == 2 ? 1.0 : 1.15;
+    final pitchFactor = _propPitch / 4.5;
+    final bladeFactor = _bladesCount == 2 ? 1.0 : 1.15;
 
-    final double rpmLoad = _motorKv * ocVoltageNominal * 0.80;
-    final double thrustPerMotorGrams = math.pow(_propSize, 3.2).toDouble() *
+    final rpmLoad = _motorKv * ocVoltageNominal * 0.80;
+    final thrustPerMotorGrams = math.pow(_propSize, 3.2).toDouble() *
         _propPitch *
         math.pow(rpmLoad / 1000.0, 2.0).toDouble() *
         (_bladesCount == 2 ? 1.0 : 0.88) *
         0.045;
-    final double totalThrustGrams = thrustPerMotorGrams * 4.0;
-    final double twr = totalThrustGrams / _auwGrams;
+    final totalThrustGrams = thrustPerMotorGrams * 4.0;
+    final twr = totalThrustGrams / _auwGrams;
 
-    final double hoverThrustRatio =
-        (_auwGrams / totalThrustGrams).clamp(0.12, 0.90);
-    final double hoverThrottle =
-        (hoverThrustRatio * 100.0 * 1.18).clamp(15.0, 90.0);
+    final hoverThrustRatio = (_auwGrams / totalThrustGrams).clamp(0.12, 0.90);
+    final hoverThrottle = (hoverThrustRatio * 100.0 * 1.18).clamp(15.0, 90.0);
 
-    final double frameRadiusM = _frameSizeMm / 2000.0;
-    final double momentOfInertia =
+    final frameRadiusM = _frameSizeMm / 2000.0;
+    final momentOfInertia =
         totalWeightKg * math.pow(frameRadiusM, 2).toDouble();
-    final double behaviorMultiplier =
+    final behaviorMultiplier =
         _behaviorIndex == 0 ? 0.8 : (_behaviorIndex == 1 ? 1.0 : 1.35);
 
-    final double specificPowerWPerKg = 130.0 *
+    final specificPowerWPerKg = 130.0 *
         (math.pow(9.0 / _propSize, 0.85).toDouble()) *
         (math.pow(_motorKv / 900.0, 0.1).toDouble());
-    final double hoverPowerMech = totalWeightKg *
+    final hoverPowerMech = totalWeightKg *
         specificPowerWPerKg *
         math.sqrt(hoverThrustRatio) *
         pitchFactor *
         bladeFactor;
-    final double pEscIn = hoverPowerMech / (etaMotor * etaEsc);
+    final pEscIn = hoverPowerMech / (etaMotor * etaEsc);
 
-    final double a = rInt;
-    final double b = -ocVoltageNominal;
-    final double c = pEscIn;
-    final double discriminant = (b * b) - (4 * a * c);
+    final a = rInt;
+    final b = -ocVoltageNominal;
+    final c = pEscIn;
+    final discriminant = (b * b) - (4 * a * c);
 
-    double hoverAmps = 10.0;
+    var hoverAmps = 10.0;
     if (discriminant >= 0) {
       hoverAmps = (-b - math.sqrt(discriminant)) / (2 * a);
     } else {
       hoverAmps = ocVoltageNominal / (2 * a);
     }
 
-    final double freshLoadVoltage = ocVoltageFresh - (hoverAmps * rInt);
-    final double freshLoadVPerCell = freshLoadVoltage / _batteryCells;
+    final freshLoadVoltage = ocVoltageFresh - (hoverAmps * rInt);
+    final freshLoadVPerCell = freshLoadVoltage / _batteryCells;
 
-    final double loadVoltage = ocVoltageNominal - (hoverAmps * rInt);
-    final double loadVPerCell = loadVoltage / _batteryCells;
-    final double batteryThermalLossWatts =
-        math.pow(hoverAmps, 2).toDouble() * rInt;
+    final loadVoltage = ocVoltageNominal - (hoverAmps * rInt);
+    final loadVPerCell = loadVoltage / _batteryCells;
+    final batteryThermalLossWatts = math.pow(hoverAmps, 2).toDouble() * rInt;
 
-    final double cutoffOcvPerCell =
+    final cutoffOcvPerCell =
         cutoffLoadVoltagePerCell + (hoverAmps * rInt / _batteryCells);
-    final double usableOcvSpan =
+    final usableOcvSpan =
         (4.2 - cutoffOcvPerCell.clamp(3.5, 4.1)).clamp(0.0, 0.7);
-    final double usableFraction = (usableOcvSpan / 0.7).clamp(0.05, 0.88);
-    final double usableBatteryAh = (_batteryMah / 1000.0) * usableFraction;
+    final usableFraction = (usableOcvSpan / 0.7).clamp(0.05, 0.88);
+    final usableBatteryAh = (_batteryMah / 1000.0) * usableFraction;
 
-    final double hoverTimeMinutes = (usableBatteryAh / hoverAmps) * 60.0;
+    final hoverTimeMinutes = (usableBatteryAh / hoverAmps) * 60.0;
 
-    const double tiltAngleRad30 = 30.0 * math.pi / 180.0;
-    final double thrustMultiplier30 = 1.0 / math.cos(tiltAngleRad30);
-    final double powerMultiplier30 = math.pow(thrustMultiplier30, 1.5).toDouble();
-    final double flightAmps30 = hoverAmps * powerMultiplier30;
-    final double dynamicFlightMinutes =
+    const tiltAngleRad30 = 30.0 * math.pi / 180.0;
+    final thrustMultiplier30 = 1.0 / math.cos(tiltAngleRad30);
+    final powerMultiplier30 = math.pow(thrustMultiplier30, 1.5).toDouble();
+    final flightAmps30 = hoverAmps * powerMultiplier30;
+    final dynamicFlightMinutes =
         (usableBatteryAh / flightAmps30) * 60.0 * 0.90;
 
-    final double tiltRad = _calcMaxTilt * math.pi / 180.0;
-    final double maxTiltAmps =
+    final tiltRad = _calcMaxTilt * math.pi / 180.0;
+    final maxTiltAmps =
         hoverAmps * math.pow(1.0 / math.cos(tiltRad), 1.5).toDouble();
-    final double maxTiltVoltage = ocVoltageNominal - (maxTiltAmps * rInt);
+    final maxTiltVoltage = ocVoltageNominal - (maxTiltAmps * rInt);
 
-    final double climbPowerMech = totalWeightKg * 9.81 * _calcMaxVz;
-    final double totalClimbEscPower =
-        pEscIn + (climbPowerMech / (etaMotor * etaEsc));
-    final double aClimb = rInt,
-        bClimb = -ocVoltageNominal,
-        cClimb = totalClimbEscPower;
-    final double discClimb = (bClimb * bClimb) - (4 * aClimb * cClimb);
-    double maxVzAmps = hoverAmps * 1.6;
+    final climbPowerMech = totalWeightKg * 9.81 * _calcMaxVz;
+    final totalClimbEscPower = pEscIn + (climbPowerMech / (etaMotor * etaEsc));
+    final aClimb = rInt, bClimb = -ocVoltageNominal, cClimb = totalClimbEscPower;
+    final discClimb = (bClimb * bClimb) - (4 * aClimb * cClimb);
+    var maxVzAmps = hoverAmps * 1.6;
     if (discClimb >= 0) {
       maxVzAmps = (-bClimb - math.sqrt(discClimb)) / (2 * aClimb);
     }
-    final double maxVzVoltage = ocVoltageNominal - (maxVzAmps * rInt);
+    final maxVzVoltage = ocVoltageNominal - (maxVzAmps * rInt);
 
-    final double baseKp =
+    final baseKp =
         (0.25 * (momentOfInertia / 0.02) * (4.0 / twr)).clamp(0.20, 1.20);
-    const double baseKi = 0.010;
-    final double baseKd = (baseKp * 0.035).clamp(0.005, 0.050);
+    const baseKi = 0.010;
+    final baseKd = (baseKp * 0.035).clamp(0.005, 0.050);
 
-    final double rollPitchKp =
+    final rollPitchKp =
         double.parse((baseKp * behaviorMultiplier).toStringAsFixed(3));
-    final double rollPitchKd =
+    final rollPitchKd =
         double.parse((baseKd * behaviorMultiplier).toStringAsFixed(3));
-    final double yawKp = (rollPitchKp * 1.2).clamp(0.3, 1.5);
-    final double yawKd = (rollPitchKd * 0.4).clamp(0.0, 0.025);
+    final yawKp = (rollPitchKp * 1.2).clamp(0.3, 1.5);
+    final yawKd = (rollPitchKd * 0.4).clamp(0.0, 0.025);
 
-    final double rcRate =
+    final rcRate =
         _behaviorIndex == 0 ? 0.25 : (_behaviorIndex == 1 ? 0.38 : 0.55);
-    final double superExpo =
+    final superExpo =
         _behaviorIndex == 0 ? 0.02 : (_behaviorIndex == 1 ? 0.04 : 0.08);
 
-    final double maxRps = (_motorKv * loadVoltage) / 60.0;
-    final double bladePassFreq = maxRps * _bladesCount;
-    final double notchFreq = (bladePassFreq * 0.75).clamp(20.0, 120.0);
+    final maxRps = (_motorKv * loadVoltage) / 60.0;
+    final bladePassFreq = maxRps * _bladesCount;
+    final notchFreq = (bladePassFreq * 0.75).clamp(20.0, 120.0);
 
     return {
       'roll_kp': rollPitchKp,
@@ -1077,8 +1065,8 @@ class _ProfilesTabState extends State<ProfilesTab> {
 
   @override
   Widget build(BuildContext context) {
-    final double minRint = _batteryCells * 3.0;
-    final double maxRint = _batteryCells * 30.0;
+    final minRint = _batteryCells * 3.0;
+    final maxRint = _batteryCells * 30.0;
     final optimal = calculateOptimalSettings();
 
     return ListView(
@@ -1464,9 +1452,9 @@ class DfuDiagnosticsPanel extends StatelessWidget {
   final String? failureStage;
   final String? failureDetails;
   final double progress;
-  final List<DfuDiagEntry> entries;
-  final List<String> usbDeviceSummary;
-  final List<String> portConflictWarnings;
+  final List entries;
+  final List usbDeviceSummary;
+  final List portConflictWarnings;
   final String serialStateSummary;
   final bool isScanningUsb;
   final VoidCallback onScanUsb;
@@ -1543,7 +1531,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fullLogText = entries.map((e) => e.formatLine()).join('\n');
+    final fullLogText = entries.map((e) => (e as DfuDiagEntry).formatLine()).join('\n');
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 11.0, vertical: 6.0),
@@ -1824,7 +1812,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                     const SizedBox(height: 4),
                     ...usbDeviceSummary.map(
                       (line) => Text(
-                        line,
+                        line.toString(),
                         style: const TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 12,
@@ -1975,17 +1963,17 @@ class _SettingsTabState extends State<SettingsTab> {
   double _calBatVoltageArg = 14.8;
   double _calCurrAmpsArg = 0.0;
 
-  DfuDiagStatus _dfuStatus = DfuDiagStatus.idle;
-  String _dfuStage = "Готов к прошивке";
+  var _dfuStatus = DfuDiagStatus.idle;
+  var _dfuStage = "Готов к прошивке";
   String? _dfuFailureStage;
   String? _dfuFailureDetails;
-  double _dfuProgress = 0.0;
-  final List<DfuDiagEntry> _dfuEntries = <DfuDiagEntry>[];
-  List<String> _dfuUsbSummary = <String>[];
-  List<String> _portConflictWarnings = <String>[];
-  bool _isScanningDfuUsb = false;
-  bool _isDfuRunning = false;
-  StreamSubscription<String>? _hostEventsSub;
+  var _dfuProgress = 0.0;
+  final _dfuEntries = <DfuDiagEntry>[];
+  var _dfuUsbSummary = <String>[];
+  var _portConflictWarnings = <String>[];
+  var _isScanningDfuUsb = false;
+  var _isDfuRunning = false;
+  StreamSubscription? _hostEventsSub;
 
   @override
   void initState() {
@@ -2097,8 +2085,8 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   Future<(List<String>, List<String>)> _inspectBusAndConflicts(
-      List<UsbDevice> devices) async {
-    final List<String> warnings = <String>[];
+      List devices) async {
+    final warnings = <String>[];
     await HostUsbInspector.instance.scanAll(reason: 'dfu_inspect');
 
     if (SerialService.isConnected ||
@@ -2133,11 +2121,14 @@ class _SettingsTabState extends State<SettingsTab> {
         );
       }
 
-      final dfuCount = hostDevs.where((d) {
+      var dfuCount = 0;
+      for (final d in hostDevs) {
         final vid = (d['vendorId'] as num?)?.toInt();
         final pid = (d['productId'] as num?)?.toInt();
-        return vid == 0x0483 && pid == 0xDF11;
-      }).length;
+        if (vid == 0x0483 && pid == 0xDF11) {
+          dfuCount++;
+        }
+      }
 
       if (dfuCount == 0) {
         warnings.add(
@@ -2147,7 +2138,8 @@ class _SettingsTabState extends State<SettingsTab> {
             "Найдено сразу $dfuCount устройств с PID 0xDF11 — оставьте только одно.");
       }
 
-      final List<String> summary = hostDevs.map((d) {
+      final summary = <String>[];
+      for (final d in hostDevs) {
         final vid = (d['vendorId'] as num?)?.toInt() ?? 0;
         final pid = (d['productId'] as num?)?.toInt() ?? 0;
         final vidHex = (d['vidHex'] as String?) ??
@@ -2173,8 +2165,9 @@ class _SettingsTabState extends State<SettingsTab> {
             : (d['deviceName']?.toString() ?? "USB");
         final permTag = hasPerm ? "PERM:OK" : "PERM:NO";
         final ifTag = intfSummary.isNotEmpty ? " | $intfSummary" : "";
-        return "• $name (id=${d['deviceId']}) | VID:$vidHex PID:$pidHex $modeTag [$permTag]$ifTag";
-      }).toList();
+        summary.add(
+            "• $name (id=${d['deviceId']}) | VID:$vidHex PID:$pidHex $modeTag [$permTag]$ifTag");
+      }
 
       return (summary, warnings);
     }
@@ -2184,14 +2177,21 @@ class _SettingsTabState extends State<SettingsTab> {
         "На шине подключено сразу ${devices.length} USB-устройств — оставьте только плату STM32 в режиме DFU.",
       );
     }
-    final dfuCount =
-        devices.where((d) => d.vid == 0x0483 && d.pid == 0xDF11).length;
+    var dfuCount = 0;
+    for (final rawD in devices) {
+      final d = rawD as UsbDevice;
+      if (d.vid == 0x0483 && d.pid == 0xDF11) {
+        dfuCount++;
+      }
+    }
     if (dfuCount == 0) {
       warnings.add(
           "Устройство STM32 ROM DFU (VID 0x0483, PID 0xDF11) не найдено.");
     }
 
-    final List<String> summary = devices.map((d) {
+    final summary = <String>[];
+    for (final rawD in devices) {
+      final d = rawD as UsbDevice;
       final vidHex = d.vid != null
           ? "0x${d.vid!.toRadixString(16).padLeft(4, '0').toUpperCase()}"
           : "----";
@@ -2203,8 +2203,9 @@ class _SettingsTabState extends State<SettingsTab> {
       final name = (d.productName != null && d.productName!.trim().isNotEmpty)
           ? d.productName!.trim()
           : d.deviceName;
-      return "• $name (id=${d.deviceId}) | VID:$vidHex PID:$pidHex $modeTag";
-    }).toList();
+      summary.add(
+          "• $name (id=${d.deviceId}) | VID:$vidHex PID:$pidHex $modeTag");
+    }
 
     return (summary, warnings);
   }
@@ -2527,7 +2528,7 @@ class _SettingsTabState extends State<SettingsTab> {
     String unit,
     Color color,
   ) {
-    final double percent = ((value - min) / (max - min)).clamp(0.0, 1.0);
+    final percent = ((value - min) / (max - min)).clamp(0.0, 1.0);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5.0),
       child: Column(
@@ -2640,7 +2641,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 6: "6 — датчик 6",
               },
               onChanged: (val) {
-                setState(() => _imuId = val.toDouble());
+                setState(() => _imuId = (val as num).toDouble());
                 _sendIfConnected("imu_id $val");
               },
             ),
@@ -2755,7 +2756,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 6: "6 — датчик 6",
               },
               onChanged: (val) {
-                setState(() => _comId = val.toDouble());
+                setState(() => _comId = (val as num).toDouble());
                 _sendIfConnected("com_id $val");
               },
             ),
@@ -2870,7 +2871,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 7: "7 — датчик 7",
               },
               onChanged: (val) {
-                setState(() => _barId = val.toDouble());
+                setState(() => _barId = (val as num).toDouble());
                 _sendIfConnected("bar_id $val");
               },
             ),
@@ -2932,7 +2933,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 4: "4 — датчик 4",
               },
               onChanged: (val) {
-                setState(() => _lidId = val.toDouble());
+                setState(() => _lidId = (val as num).toDouble());
                 _sendIfConnected("lid_id $val");
               },
             ),
@@ -3017,7 +3018,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 2: "2 — SmartAudio",
               },
               onChanged: (val) {
-                setState(() => _vtxProt = val.toDouble());
+                setState(() => _vtxProt = (val as num).toDouble());
                 _sendIfConnected("vtx_prot $val");
               },
             ),
@@ -3786,11 +3787,11 @@ class _SettingsTabState extends State<SettingsTab> {
           subtitle: "Авиогоризонт, HUD и показания\nгироскопа / акселерометра",
           icon: Icons.radar,
           children: [
-            StreamBuilder<void>(
+            StreamBuilder(
               stream: SerialService.telemetryController.stream,
               builder: (context, snapshot) {
-                final double pitchDeg = SerialService.gyroPitch * 57.2958;
-                double yawDeg = SerialService.gyroYaw * 57.2958;
+                final pitchDeg = SerialService.gyroPitch * 57.2958;
+                var yawDeg = SerialService.gyroYaw * 57.2958;
                 while (yawDeg > 180) yawDeg -= 360;
                 while (yawDeg < -180) yawDeg += 360;
 
@@ -4323,7 +4324,7 @@ class _RadioTabState extends State<RadioTab> {
   double _dipoleTopWireSqMm = 1.0;
   double _kharchenkoWireSqMm = 2.0;
 
-  final List<double> _bwTable = const [
+  final _bwTable = const [
     7800.0,
     10400.0,
     15600.0,
@@ -4335,7 +4336,7 @@ class _RadioTabState extends State<RadioTab> {
     250000.0,
     500000.0,
   ];
-  final Map<int, double> _snrTable = const {
+  final _snrTable = const {
     6: -5.0,
     7: -7.5,
     8: -10.0,
@@ -4384,7 +4385,7 @@ class _RadioTabState extends State<RadioTab> {
     return sfInt * symbolRate * (4.0 / (4.0 + crInt));
   }
 
-  Map<String, dynamic> _calculateLinkBudget(
+  Map _calculateLinkBudget(
     double freqMhz,
     double bw,
     double sf,
@@ -4406,12 +4407,12 @@ class _RadioTabState extends State<RadioTab> {
     };
   }
 
-  Map<String, dynamic> _calculateAntennaDimensions() {
+  Map _calculateAntennaDimensions() {
     final freqHz = _bakFreqMhz * 1e6;
     final lambdaMm = (299792458.0 / (freqHz * 1.0003)) * 1000.0;
     final quarterLambda = lambdaMm / 4.0;
 
-    double dielectricLoading = 1.0;
+    var dielectricLoading = 1.0;
     if (_hasProtectiveSleeve) {
       dielectricLoading = 1.0 + (0.018 * 1.6 * (_sleeveThicknessMm / 1.0));
     }
@@ -4689,14 +4690,16 @@ class _RadioTabState extends State<RadioTab> {
                 title: "Оценка основного канала",
                 themeColor: Colors.blueAccent,
                 currentFreqMhz: _priFreqMhz,
-                sensitivity: priResults['sensitivity'],
-                distKm: priResults['distanceKm'],
-                bitRate: priResults['bitRate'],
+                sensitivity: (priResults['sensitivity'] as num).toDouble(),
+                distKm: (priResults['distanceKm'] as num).toDouble(),
+                bitRate: (priResults['bitRate'] as num).toDouble(),
                 sensitivityProgress:
-                    ((priResults['sensitivity'] - (-140.0)) / 40.0)
+                    (((priResults['sensitivity'] as num).toDouble() - (-140.0)) /
+                            40.0)
                         .clamp(0.0, 1.0),
                 bitRateProgress:
-                    (priResults['bitRate'] / 30000.0).clamp(0.0, 1.0),
+                    ((priResults['bitRate'] as num).toDouble() / 30000.0)
+                        .clamp(0.0, 1.0),
               ),
             ),
             XFireResetCard(
@@ -4784,14 +4787,16 @@ class _RadioTabState extends State<RadioTab> {
                 title: "Оценка резервного канала",
                 themeColor: Colors.amberAccent,
                 currentFreqMhz: _bakFreqMhz,
-                sensitivity: bakResults['sensitivity'],
-                distKm: bakResults['distanceKm'],
-                bitRate: bakResults['bitRate'],
+                sensitivity: (bakResults['sensitivity'] as num).toDouble(),
+                distKm: (bakResults['distanceKm'] as num).toDouble(),
+                bitRate: (bakResults['bitRate'] as num).toDouble(),
                 sensitivityProgress:
-                    ((bakResults['sensitivity'] - (-140.0)) / 40.0)
+                    (((bakResults['sensitivity'] as num).toDouble() - (-140.0)) /
+                            40.0)
                         .clamp(0.0, 1.0),
                 bitRateProgress:
-                    (bakResults['bitRate'] / 30000.0).clamp(0.0, 1.0),
+                    ((bakResults['bitRate'] as num).toDouble() / 30000.0)
+                        .clamp(0.0, 1.0),
               ),
             ),
             XFireResetCard(
@@ -4820,7 +4825,7 @@ class _RadioTabState extends State<RadioTab> {
               sleeveThicknessMm: _sleeveThicknessMm,
               dipoleTubeDiameterMm: _dipoleTubeDiameterMm,
               dipoleTopWireSqMm: _dipoleTopWireSqMm,
-              antResults: antResults,
+              antResults: Map<String, dynamic>.from(antResults),
               onSleeveToggle: (v) => setState(() => _hasProtectiveSleeve = v),
               onSleeveThickChanged: (v) =>
                   setState(() => _sleeveThicknessMm = v),
@@ -4830,7 +4835,7 @@ class _RadioTabState extends State<RadioTab> {
             ),
             KharchenkoAntennaBlock(
               kharchenkoWireSqMm: _kharchenkoWireSqMm,
-              antResults: antResults,
+              antResults: Map<String, dynamic>.from(antResults),
               onKharcChanged: (v) => setState(() => _kharchenkoWireSqMm = v),
             ),
           ],
@@ -4853,10 +4858,10 @@ class TerminalTab extends StatefulWidget {
 }
 
 class _TerminalTabState extends State<TerminalTab> {
-  final TextEditingController _cmdController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
-  String _displayedLog = "";
-  StreamSubscription<String>? _logSub;
+  final _cmdController = TextEditingController();
+  final _scrollController = ScrollController();
+  var _displayedLog = "";
+  StreamSubscription? _logSub;
 
   @override
   void initState() {
