@@ -20,9 +20,9 @@ class SerialService {
 
   static String lastResponse = "Ready. Connect via USB OTG.";
   static String terminalLog = "";
-  static StreamController<String> logController =
+  static final StreamController<String> logController =
       StreamController<String>.broadcast();
-  static StreamController<void> telemetryController =
+  static final StreamController<void> telemetryController =
       StreamController<void>.broadcast();
 
   static double gyroRoll = 0.0, gyroPitch = 0.0, gyroYaw = 0.0;
@@ -48,6 +48,13 @@ class SerialService {
     if (text.isNotEmpty) {
       terminalLog += text;
     }
+    if (!logController.isClosed) {
+      logController.add(terminalLog);
+    }
+  }
+
+  static void clearLog() {
+    terminalLog = "";
     if (!logController.isClosed) {
       logController.add(terminalLog);
     }
@@ -107,6 +114,8 @@ class SerialService {
           UsbPort.STOPBITS_1,
           UsbPort.PARITY_NONE,
         );
+
+        await Future.delayed(const Duration(milliseconds: 60));
 
         final Stream<Uint8List>? stream = port.inputStream;
         if (stream == null) {
@@ -314,11 +323,6 @@ class DfuService {
     return granted == true;
   }
 
-  /// Строго по порядку:
-  /// 1. Отключаем USB Serial, чтобы не было конфликта на шине
-  /// 2. Находим DFU-устройство
-  /// 3. Запрашиваем и дожидаемся USB-разрешения ДО загрузки прошивки и DFU_GETSTATUS
-  /// 4. Только после подтверждения разрешения читаем .bin и запускаем flashF401
   static Future<void> flashF401({
     Uint8List? bytes,
     String assetPath = 'assets/fc401.bin',
@@ -337,6 +341,11 @@ class DfuService {
       if (SerialService.isConnected || SerialService.usbPort != null) {
         onProgress?.call("Освобождение USB Serial перед DFU...", 0.01);
         try {
+          if (SerialService.isConnected && SerialService.usbPort != null) {
+            await SerialService.sendCommand("stop").timeout(const Duration(milliseconds: 400));
+          }
+        } catch (_) {}
+        try {
           await SerialService.disconnect().timeout(const Duration(seconds: 3));
         } catch (_) {}
         await Future.delayed(const Duration(milliseconds: 250));
@@ -350,17 +359,14 @@ class DfuService {
         );
       }
 
-      // Шаг 1: строго сначала запрос и ожидание ответа по USB-разрешению
       onProgress?.call("Ожидание USB-разрешения для DFU...", 0.05);
       final bool granted = await requestPermission();
       if (!granted) {
         throw Exception("Доступ к USB DFU не предоставлен.");
       }
 
-      // Небольшая пауза после закрытия системного диалога разрешений
       await Future.delayed(const Duration(milliseconds: 250));
 
-      // Шаг 2: только после получения разрешения читаем прошивку
       onProgress?.call("Разрешение получено. Чтение $assetPath...", 0.08);
       Uint8List firmware = bytes ?? Uint8List(0);
       if (firmware.isEmpty) {
@@ -371,7 +377,6 @@ class DfuService {
         throw Exception("Файл прошивки ($assetPath) пуст.");
       }
 
-      // Шаг 3: запускаем саму DFU-заливку
       onProgress?.call("Запуск DFU-загрузки...", 0.10);
       await _channel
           .invokeMethod('flashF401', {
@@ -914,7 +919,7 @@ class _XFireFlashCardState extends State<XFireFlashCard> {
       });
       if (mounted) {
         setState(() {
-          _statusState = "Прошивка F401 по DFU завершена\n(v3.27)!";
+          _statusState = "Прошивка F401 по DFU завершена\n(v3.22)!";
           _progress = 1.0;
         });
         showAppDialog(context, "Успех", "${widget.targetName}\nуспешно прошит по DFU!");
