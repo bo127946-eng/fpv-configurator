@@ -162,9 +162,6 @@ class MyApp extends StatelessWidget {
   }
 }
 
-// ==========================================
-// КАРТОЧКА ВЫБОРА ПО ID (ВЫПАДАЮЩИЙ СПИСОК)
-// ==========================================
 class XFireDropdownCard extends StatelessWidget {
   final String title;
   final String commandName;
@@ -280,9 +277,6 @@ class XFireDropdownCard extends StatelessWidget {
   }
 }
 
-// ==========================================
-// СТАРТОВАЯ ЗАСТАВКА
-// ==========================================
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
@@ -545,8 +539,8 @@ class _MainContainerState extends State<MainContainer> {
                 dropdownColor: const Color(0xFF1C1C1E),
                 borderRadius: BorderRadius.circular(16),
                 isExpanded: true,
-                icon:
-                    const Icon(Icons.arrow_drop_down, color: Colors.amberAccent),
+                icon: const Icon(Icons.arrow_drop_down,
+                    color: Colors.amberAccent),
                 items: [
                   ...List.generate(_tabs.length, (index) {
                     return DropdownMenuItem<int>(
@@ -618,9 +612,6 @@ class _MainContainerState extends State<MainContainer> {
   }
 }
 
-// ==========================================
-// ВКЛАДКА 0: ИНФО
-// ==========================================
 class InfoConnectionTab extends StatefulWidget {
   const InfoConnectionTab({super.key});
 
@@ -856,9 +847,6 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
   }
 }
 
-// ==========================================
-// ВКЛАДКА: ПРОФИЛИ (КАЛЬКУЛЯТОР СЕТАПА И ПОЛЕТА)
-// ==========================================
 class ProfilesTab extends StatefulWidget {
   const ProfilesTab({super.key});
 
@@ -1166,13 +1154,14 @@ class _ProfilesTabState extends State<ProfilesTab> {
               onChangeEnd: (_) {},
             ),
             XFireSliderCard(
-              title: "Внутреннее сопротивление батареи\n(3-30 мОм/банку)",
+              title:
+                  "Внутреннее сопротивление батареи\n(3-30 мОм/банку)",
               commandName: "bat_rint_mohm",
               value: _totalRintMohm.clamp(minRint, maxRint),
               min: minRint,
               max: maxRint,
-              divisions:
-                  _safeDivisions(minRint, maxRint, (maxRint - minRint).round()),
+              divisions: _safeDivisions(
+                  minRint, maxRint, (maxRint - minRint).round()),
               unit: "мОм",
               onChanged: (v) => setState(() => _totalRintMohm = v),
               onChangeEnd: (_) {},
@@ -1189,7 +1178,8 @@ class _ProfilesTabState extends State<ProfilesTab> {
               onChangeEnd: (_) {},
             ),
             XFireSliderCard(
-              title: "Максимальная вертикальная скорость\n(fm_vz_speed_max)",
+              title:
+                  "Максимальная вертикальная скорость\n(fm_vz_speed_max)",
               commandName: "fm_vz_speed_max",
               value: _calcMaxVz,
               min: 0.1,
@@ -1441,9 +1431,6 @@ class _ProfilesTabState extends State<ProfilesTab> {
   }
 }
 
-// ==========================================
-// МОДЕЛЬ И ПАНЕЛЬ ПОЛНОЙ ДИАГНОСТИКИ DFU
-// ==========================================
 enum DfuDiagStatus { idle, running, success, error }
 
 class DfuDiagEntry {
@@ -1898,9 +1885,6 @@ class DfuDiagnosticsPanel extends StatelessWidget {
   }
 }
 
-// ==========================================
-// ВКЛАДКА 1: ПОЛЕТНЫЙ КОНТРОЛЛЕР FC
-// ==========================================
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
 
@@ -1996,9 +1980,9 @@ class _SettingsTabState extends State<SettingsTab> {
   String? _dfuFailureStage;
   String? _dfuFailureDetails;
   double _dfuProgress = 0.0;
-  final List<DfuDiagEntry> _dfuEntries = [];
-  List<String> _dfuUsbSummary = [];
-  List<String> _portConflictWarnings = [];
+  final List<DfuDiagEntry> _dfuEntries = <DfuDiagEntry>[];
+  List<String> _dfuUsbSummary = <String>[];
+  List<String> _portConflictWarnings = <String>[];
   bool _isScanningDfuUsb = false;
   bool _isDfuRunning = false;
   StreamSubscription<String>? _hostEventsSub;
@@ -2114,7 +2098,7 @@ class _SettingsTabState extends State<SettingsTab> {
 
   Future<(List<String>, List<String>)> _inspectBusAndConflicts(
       List<UsbDevice> devices) async {
-    final warnings = <String>[];
+    final List<String> warnings = <String>[];
     await HostUsbInspector.instance.scanAll(reason: 'dfu_inspect');
 
     if (SerialService.isConnected ||
@@ -2139,7 +2123,7 @@ class _SettingsTabState extends State<SettingsTab> {
 
     if (hostDevs.isEmpty && devices.isEmpty) {
       warnings.add("На USB-шине нет ни одного устройства.");
-      return (["• USB устройства не найдены"], warnings);
+      return (<String>["• USB устройства не найдены"], warnings);
     }
 
     if (hostDevs.isNotEmpty) {
@@ -2163,7 +2147,7 @@ class _SettingsTabState extends State<SettingsTab> {
             "Найдено сразу $dfuCount устройств с PID 0xDF11 — оставьте только одно.");
       }
 
-      final summary = hostDevs.map((d) {
+      final List<String> summary = hostDevs.map((d) {
         final vid = (d['vendorId'] as num?)?.toInt() ?? 0;
         final pid = (d['productId'] as num?)?.toInt() ?? 0;
         final vidHex = (d['vidHex'] as String?) ??
@@ -2207,7 +2191,7 @@ class _SettingsTabState extends State<SettingsTab> {
           "Устройство STM32 ROM DFU (VID 0x0483, PID 0xDF11) не найдено.");
     }
 
-    final summary = devices.map((d) {
+    final List<String> summary = devices.map((d) {
       final vidHex = d.vid != null
           ? "0x${d.vid!.toRadixString(16).padLeft(4, '0').toUpperCase()}"
           : "----";
@@ -2290,7 +2274,7 @@ class _SettingsTabState extends State<SettingsTab> {
         _dfuFailureDetails = null;
         _dfuProgress = 0.0;
         _dfuEntries.clear();
-        _portConflictWarnings = [];
+        _portConflictWarnings = <String>[];
       });
     }
 
@@ -2858,7 +2842,8 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         XFireExpansionCard(
           title: "Барометр",
-          subtitle: "Опрос, выбор чипа (0..7),\nобнуление (cal_bar) и тест (test_bar)",
+          subtitle:
+              "Опрос, выбор чипа (0..7),\nобнуление (cal_bar) и тест (test_bar)",
           icon: Icons.compress_rounded,
           children: [
             XFireSwitchCard(
@@ -2922,7 +2907,8 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         XFireExpansionCard(
           title: "Лидар",
-          subtitle: "Опрос, тип (0..4), фильтр,\nсмещение ±5.0 м, cal_lid и test_lid",
+          subtitle:
+              "Опрос, тип (0..4), фильтр,\nсмещение ±5.0 м, cal_lid и test_lid",
           icon: Icons.radar_rounded,
           children: [
             XFireSwitchCard(
@@ -3083,7 +3069,8 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         XFireExpansionCard(
           title: "Питание и батарея",
-          subtitle: "Напряжение, компенсация просадки,\nток, калибровка и тест (test_bat)",
+          subtitle:
+              "Напряжение, компенсация просадки,\nток, калибровка и тест (test_bat)",
           icon: Icons.battery_charging_full,
           children: [
             XFireSliderCard(
@@ -3575,7 +3562,8 @@ class _SettingsTabState extends State<SettingsTab> {
                   _sendIfConnected("flt_amb ${v.toStringAsFixed(4)}"),
             ),
             XFireSliderCard(
-              title: "Нижняя граница beta Маджвика\n(0.0005..flt_amb, по умолч. 0.003)",
+              title:
+                  "Нижняя граница beta Маджвика\n(0.0005..flt_amb, по умолч. 0.003)",
               commandName: "flt_amb_min",
               value: safeFltAmbMinVal,
               min: 0.0005,
@@ -3748,7 +3736,8 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         XFireExpansionCard(
           title: "Тесты моторов, PID и автокалибровка",
-          subtitle: "test_mot (макс. 250), test_pid (макс. 120)\nи auto_cal / auto_stop",
+          subtitle:
+              "test_mot (макс. 250), test_pid (макс. 120)\nи auto_cal / auto_stop",
           icon: Icons.rule,
           children: [
             XFireActionCard(
@@ -4050,7 +4039,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 unawaited(HostUsbInspector.instance.clearErrors());
                 setState(() {
                   _dfuEntries.clear();
-                  _portConflictWarnings = [];
+                  _portConflictWarnings = <String>[];
                   _dfuStatus = DfuDiagStatus.idle;
                   _dfuStage = "Готов к прошивке";
                   _dfuFailureStage = null;
@@ -4071,9 +4060,6 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 }
 
-// ==========================================
-// ВКЛАДКА 2: ПУЛЬТ RC (OSD / RX5808 / VTX)
-// ==========================================
 class RemoteControlTab extends StatefulWidget {
   const RemoteControlTab({super.key});
 
@@ -4300,9 +4286,6 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
   }
 }
 
-// ==========================================
-// ВКЛАДКА 3: РАДИОМОДУЛЬ RTX / LoRa
-// ==========================================
 class RadioTab extends StatefulWidget {
   const RadioTab({super.key});
 
@@ -4862,9 +4845,6 @@ class _RadioTabState extends State<RadioTab> {
   }
 }
 
-// ==========================================
-// ВКЛАДКА 5: ТЕРМИНАЛ CLI
-// ==========================================
 class TerminalTab extends StatefulWidget {
   const TerminalTab({super.key});
 
