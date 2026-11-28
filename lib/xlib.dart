@@ -49,14 +49,16 @@ Future<void> showAppDialog(
       ),
       content: Text(
         message,
-        style: const TextStyle(color: Colors.white70, fontSize: 15, height: 1.4),
+        style:
+            const TextStyle(color: Colors.white70, fontSize: 15, height: 1.4),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(ctx),
           child: const Text(
             "OK",
-            style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold),
+            style:
+                TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold),
           ),
         ),
       ],
@@ -115,7 +117,9 @@ class SerialService {
     bool autoDisconnectIfSame = true,
   }) async {
     if (isBusy) return false;
-    if (autoDisconnectIfSame && isConnected && activeDevice?.deviceId == device.deviceId) {
+    if (autoDisconnectIfSame &&
+        isConnected &&
+        activeDevice?.deviceId == device.deviceId) {
       return true;
     }
 
@@ -149,20 +153,29 @@ class SerialService {
       activeDevice = device;
       isConnected = true;
       lastResponse = "Connected @ $baudRate";
-      appendLog(">> CONNECTED: ${device.productName ?? device.deviceName} ($baudRate)\n");
+      appendLog(
+          ">> CONNECTED: ${device.productName ?? device.deviceName} ($baudRate)\n");
 
-      _readSub = port.inputStream
-          ?.cast<Uint8List>()
-          .transform(utf8.decoder)
-          .listen(
-        _onIncomingChunk,
-        onError: (err) {
-          appendLog(">> SERIAL READ ERROR: $err\n");
-        },
-        onDone: () {
-          unawaited(disconnect());
-        },
-      );
+      final Stream<Uint8List>? rawStream = port.inputStream;
+      if (rawStream != null) {
+        _readSub = rawStream
+            .transform<String>(
+              StreamTransformer<Uint8List, String>.fromHandlers(
+                handleData: (Uint8List data, EventSink<String> sink) {
+                  sink.add(utf8.decode(data, allowMalformed: true));
+                },
+              ),
+            )
+            .listen(
+          _onIncomingChunk,
+          onError: (Object err) {
+            appendLog(">> SERIAL READ ERROR: $err\n");
+          },
+          onDone: () {
+            unawaited(disconnect());
+          },
+        );
+      }
 
       return true;
     } catch (e) {
@@ -191,7 +204,6 @@ class SerialService {
 
   static void _parseTelemetryLine(String line) {
     if (line.isEmpty) return;
-    // Формат вида: TEL r:0.01 p:-0.02 y:1.20 ax:0.00 ay:0.01 az:1.00
     final parts = line.split(RegExp(r'\s+'));
     bool updated = false;
     for (final p in parts) {
@@ -283,12 +295,13 @@ class DfuService {
       data.lengthInBytes,
     );
 
-    final StreamSubscription<MethodCall>? sub = null;
     _dfuChannel.setMethodCallHandler((call) async {
       if (call.method == 'onProgress') {
-        final args = Map<String, dynamic>.from(call.arguments as Map? ?? const {});
+        final args =
+            Map<String, dynamic>.from(call.arguments as Map? ?? const {});
         final msg = (args['message'] ?? '').toString();
-        final pct = ((args['progress'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0);
+        final pct =
+            ((args['progress'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0);
         onProgress(msg, pct);
       }
       return null;
@@ -301,7 +314,6 @@ class DfuService {
       });
       onProgress("Прошивка успешно завершена", 1.0);
     } finally {
-      sub?.cancel();
       _dfuChannel.setMethodCallHandler(null);
     }
   }
@@ -345,7 +357,8 @@ class XFireExpansionCard extends StatelessWidget {
         ),
         subtitle: Text(
           subtitle,
-          style: const TextStyle(fontSize: 13, color: Colors.white60, height: 1.3),
+          style:
+              const TextStyle(fontSize: 13, color: Colors.white60, height: 1.3),
         ),
         iconColor: Colors.amberAccent,
         collapsedIconColor: Colors.white54,
@@ -639,7 +652,8 @@ class XFireActionCard extends StatelessWidget {
             child: _cmdBadge(commandName),
           ),
         ),
-        trailing: const Icon(Icons.play_arrow_rounded, color: Colors.amberAccent),
+        trailing:
+            const Icon(Icons.play_arrow_rounded, color: Colors.amberAccent),
       ),
     );
   }
@@ -671,16 +685,19 @@ class XFireResetCard extends StatelessWidget {
             Expanded(
               child: Text(
                 hint,
-                style: const TextStyle(fontSize: 13, color: Colors.white70, height: 1.3),
+                style: const TextStyle(
+                    fontSize: 13, color: Colors.white70, height: 1.3),
               ),
             ),
             const SizedBox(width: 10),
             OutlinedButton.icon(
               onPressed: onReset,
-              icon: const Icon(Icons.restore, size: 18, color: Colors.orangeAccent),
+              icon: const Icon(Icons.restore,
+                  size: 18, color: Colors.orangeAccent),
               label: const Text(
                 "Сброс",
-                style: TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                    color: Colors.orangeAccent, fontWeight: FontWeight.bold),
               ),
               style: OutlinedButton.styleFrom(
                 side: BorderSide(color: _xAlpha(Colors.orangeAccent, 0.5)),
@@ -719,7 +736,8 @@ class XFireBatchApplyCard extends StatelessWidget {
             Expanded(
               child: Text(
                 hint,
-                style: const TextStyle(fontSize: 13, color: Colors.white70, height: 1.3),
+                style: const TextStyle(
+                    fontSize: 13, color: Colors.white70, height: 1.3),
               ),
             ),
             const SizedBox(width: 10),
@@ -837,8 +855,8 @@ class _XFireTextHexCardState extends State<XFireTextHexCard> {
 class XFireFlashCard extends StatefulWidget {
   final String title;
   final String targetName;
-  final Future<void> Function(void Function(String status, double progress) onProgress)
-      onFlash;
+  final Future<void> Function(
+      void Function(String status, double progress) onProgress) onFlash;
 
   const XFireFlashCard({
     super.key,
@@ -872,7 +890,8 @@ class _XFireFlashCardState extends State<XFireFlashCard> {
         });
       });
       if (mounted) {
-        showAppDialog(context, "DFU готово", "${widget.targetName}: прошивка записана.");
+        showAppDialog(
+            context, "DFU готово", "${widget.targetName}: прошивка записана.");
       }
     } catch (e) {
       if (mounted) {
@@ -911,7 +930,8 @@ class _XFireFlashCardState extends State<XFireFlashCard> {
             const SizedBox(height: 8),
             Text(
               _status,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: Colors.white70),
+              style: const TextStyle(
+                  fontFamily: 'monospace', fontSize: 13, color: Colors.white70),
             ),
             const SizedBox(height: 8),
             LinearProgressIndicator(
@@ -1030,11 +1050,14 @@ class _PidAxisCardWidgetState extends State<PidAxisCardWidget> {
               ),
             ),
             const SizedBox(height: 8),
-            _axisSlider(widget.kpCmd, _kp, widget.kpMin, widget.kpMax, widget.kpDecimals,
+            _axisSlider(
+                widget.kpCmd, _kp, widget.kpMin, widget.kpMax, widget.kpDecimals,
                 (v) => setState(() => _kp = v)),
-            _axisSlider(widget.kiCmd, _ki, widget.kiMin, widget.kiMax, widget.kiDecimals,
+            _axisSlider(
+                widget.kiCmd, _ki, widget.kiMin, widget.kiMax, widget.kiDecimals,
                 (v) => setState(() => _ki = v)),
-            _axisSlider(widget.kdCmd, _kd, widget.kdMin, widget.kdMax, widget.kdDecimals,
+            _axisSlider(
+                widget.kdCmd, _kd, widget.kdMin, widget.kdMax, widget.kdDecimals,
                 (v) => setState(() => _kd = v)),
             Align(
               alignment: Alignment.centerRight,
@@ -1071,7 +1094,8 @@ class _PidAxisCardWidgetState extends State<PidAxisCardWidget> {
       children: [
         Text(
           "$label: ${safeVal.toStringAsFixed(decimals)}",
-          style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: Colors.white70),
+          style: const TextStyle(
+              fontFamily: 'monospace', fontSize: 13, color: Colors.white70),
         ),
         Slider(
           value: safeVal,
@@ -1126,12 +1150,14 @@ class RtxLinkCalculatorCard extends StatelessWidget {
         children: [
           Text(
             "$title (${currentFreqMhz.toStringAsFixed(1)} МГц)",
-            style: TextStyle(color: themeColor, fontWeight: FontWeight.bold, fontSize: 15),
+            style: TextStyle(
+                color: themeColor, fontWeight: FontWeight.bold, fontSize: 15),
           ),
           const SizedBox(height: 8),
           Text(
             "Чувствительность: ${sensitivity.toStringAsFixed(1)} дБм | Дистанция: ${distKm.toStringAsFixed(1)} км | Скорость: ${bitRate.toStringAsFixed(0)} бит/с",
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: Colors.white70),
+            style: const TextStyle(
+                fontFamily: 'monospace', fontSize: 12, color: Colors.white70),
           ),
           const SizedBox(height: 8),
           LinearProgressIndicator(
@@ -1193,15 +1219,20 @@ class DipoleAntennaBlock extends StatelessWidget {
           children: [
             const Text(
               "Диполь (расчёт плеч)",
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.amberAccent),
+              style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.amberAccent),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text("Защитная термоусадка/оболочка", style: TextStyle(fontSize: 14)),
+              title: const Text("Защитная термоусадка/оболочка",
+                  style: TextStyle(fontSize: 14)),
               value: hasProtectiveSleeve,
               onChanged: onSleeveToggle,
             ),
-            Text("Толщина оболочки: ${sleeveThicknessMm.toStringAsFixed(1)} мм"),
+            Text(
+                "Толщина оболочки: ${sleeveThicknessMm.toStringAsFixed(1)} мм"),
             Slider(
               value: sleeveThicknessMm.clamp(0.2, 5.0),
               min: 0.2,
@@ -1215,7 +1246,8 @@ class DipoleAntennaBlock extends StatelessWidget {
               max: 10.0,
               onChanged: onTubeDiamChanged,
             ),
-            Text("Сечение верхнего провода: ${dipoleTopWireSqMm.toStringAsFixed(1)} мм²"),
+            Text(
+                "Сечение верхнего провода: ${dipoleTopWireSqMm.toStringAsFixed(1)} мм²"),
             Slider(
               value: dipoleTopWireSqMm.clamp(0.2, 6.0),
               min: 0.2,
@@ -1224,7 +1256,8 @@ class DipoleAntennaBlock extends StatelessWidget {
             ),
             Text(
               "Плечи: верх ${topMm.toStringAsFixed(1)} мм, низ ${botMm.toStringAsFixed(1)} мм",
-              style: const TextStyle(fontFamily: 'monospace', color: Colors.greenAccent),
+              style: const TextStyle(
+                  fontFamily: 'monospace', color: Colors.greenAccent),
             ),
           ],
         ),
@@ -1262,10 +1295,14 @@ class KharchenkoAntennaBlock extends StatelessWidget {
           children: [
             const Text(
               "Антенна Харченко (биквадрат)",
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.amberAccent),
+              style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.amberAccent),
             ),
             const SizedBox(height: 6),
-            Text("Сечение провода: ${kharchenkoWireSqMm.toStringAsFixed(1)} мм²"),
+            Text(
+                "Сечение провода: ${kharchenkoWireSqMm.toStringAsFixed(1)} мм²"),
             Slider(
               value: kharchenkoWireSqMm.clamp(0.5, 10.0),
               min: 0.5,
@@ -1274,7 +1311,8 @@ class KharchenkoAntennaBlock extends StatelessWidget {
             ),
             Text(
               "Сторона ромба: ${sideMm.toStringAsFixed(1)} мм",
-              style: const TextStyle(fontFamily: 'monospace', color: Colors.greenAccent),
+              style: const TextStyle(
+                  fontFamily: 'monospace', color: Colors.greenAccent),
             ),
           ],
         ),
@@ -1298,7 +1336,8 @@ class ArtificialHorizonPainter extends CustomPainter {
     final radius = math.min(size.width, size.height) / 2;
 
     canvas.save();
-    canvas.clipPath(Path()..addOval(Rect.fromCircle(center: center, radius: radius)));
+    canvas.clipPath(
+        Path()..addOval(Rect.fromCircle(center: center, radius: radius)));
     canvas.translate(center.dx, center.dy);
     canvas.rotate(-roll);
 
@@ -1317,7 +1356,8 @@ class ArtificialHorizonPainter extends CustomPainter {
       Rect.fromLTWH(-radius * 2, pitchOffset, radius * 4, radius * 4),
       groundPaint,
     );
-    canvas.drawLine(Offset(-radius * 1.5, pitchOffset), Offset(radius * 1.5, pitchOffset), linePaint);
+    canvas.drawLine(Offset(-radius * 1.5, pitchOffset),
+        Offset(radius * 1.5, pitchOffset), linePaint);
     canvas.restore();
 
     canvas.drawCircle(
@@ -1354,11 +1394,20 @@ class YawHudScalePainter extends CustomPainter {
       ..color = Colors.white54
       ..strokeWidth = 1.2;
     final midX = size.width / 2;
-    canvas.drawLine(Offset(midX, 0), Offset(midX, size.height), Paint()..color = Colors.amberAccent..strokeWidth = 1.8);
+    canvas.drawLine(
+        Offset(midX, 0),
+        Offset(midX, size.height),
+        Paint()
+          ..color = Colors.amberAccent
+          ..strokeWidth = 1.8);
     for (int i = -4; i <= 4; i++) {
       final x = midX + i * 24.0;
       if (x >= 0 && x <= size.width) {
-        canvas.drawLine(Offset(x, isTop ? 8 : 0), Offset(x, isTop ? size.height : size.height - 8), paint);
+        canvas.drawLine(
+          Offset(x, isTop ? 8 : 0),
+          Offset(x, isTop ? size.height : size.height - 8),
+          paint,
+        );
       }
     }
   }
