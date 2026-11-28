@@ -1859,10 +1859,18 @@ class _SettingsTabState extends State<SettingsTab> {
   double _fltAmb = 0.05;
   double _fltAmbMin = 0.003;
 
-  double _rollKp = 0.45, _rollKi = 0.010, _rollKd = 0.018;
-  double _pitchKp = 0.45, _pitchKi = 0.010, _pitchKd = 0.018;
-  double _yawKp = 0.60, _yawKi = 0.010, _yawKd = 0.0;
-  double _vzKp = 7.0, _vzKi = 1.2, _vzKd = 0.30;
+  double _rollKp = 0.45;
+  double _rollKi = 0.010;
+  double _rollKd = 0.018;
+  double _pitchKp = 0.45;
+  double _pitchKi = 0.010;
+  double _pitchKd = 0.018;
+  double _yawKp = 0.60;
+  double _yawKi = 0.010;
+  double _yawKd = 0.0;
+  double _vzKp = 7.0;
+  double _vzKi = 1.2;
+  double _vzKd = 0.30;
 
   double _calBatVoltageArg = 14.8;
   double _calCurrAmpsArg = 0.0;
@@ -2292,10 +2300,18 @@ class _SettingsTabState extends State<SettingsTab> {
 
   void _resetPidGroup() {
     setState(() {
-      _rollKp = 0.45, _rollKi = 0.010, _rollKd = 0.018;
-      _pitchKp = 0.45, _pitchKi = 0.010, _pitchKd = 0.018;
-      _yawKp = 0.60, _yawKi = 0.010, _yawKd = 0.0;
-      _vzKp = 7.0, _vzKi = 1.2, _vzKd = 0.30;
+      _rollKp = 0.45;
+      _rollKi = 0.010;
+      _rollKd = 0.018;
+      _pitchKp = 0.45;
+      _pitchKi = 0.010;
+      _pitchKd = 0.018;
+      _yawKp = 0.60;
+      _yawKi = 0.010;
+      _yawKd = 0.0;
+      _vzKp = 7.0;
+      _vzKi = 1.2;
+      _vzKd = 0.30;
     });
   }
 
