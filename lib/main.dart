@@ -10,7 +10,7 @@ import 'xlib.dart';
 void main() => runApp(const MyApp());
 
 Color _withAlpha(Color color, double opacity) =>
-    color.withValues(alpha: opacity.clamp(0.0, 1.0));
+    color.withOpacity(opacity.clamp(0.0, 1.0));
 
 int _safeDivisions(double min, double max, int desired) {
   if (!min.isFinite || !max.isFinite || max <= min) return 1;
@@ -35,7 +35,7 @@ class MyApp extends StatelessWidget {
           error: Colors.redAccent.shade700,
         ),
         scaffoldBackgroundColor: const Color(0xFF0A0A0A),
-        cardTheme: const CardThemeData(
+        cardTheme: const CardTheme(
           color: Color(0xFF141416),
           elevation: 0,
         ),
@@ -2292,18 +2292,10 @@ class _SettingsTabState extends State<SettingsTab> {
 
   void _resetPidGroup() {
     setState(() {
-      _rollKp = 0.45;
-      _rollKi = 0.010;
-      _rollKd = 0.018;
-      _pitchKp = 0.45;
-      _pitchKi = 0.010;
-      _pitchKd = 0.018;
-      _yawKp = 0.60;
-      _yawKi = 0.010;
-      _yawKd = 0.0;
-      _vzKp = 7.0;
-      _vzKi = 1.2;
-      _vzKd = 0.30;
+      _rollKp = 0.45, _rollKi = 0.010, _rollKd = 0.018;
+      _pitchKp = 0.45, _pitchKi = 0.010, _pitchKd = 0.018;
+      _yawKp = 0.60, _yawKi = 0.010, _yawKd = 0.0;
+      _vzKp = 7.0, _vzKi = 1.2, _vzKd = 0.30;
     });
   }
 
