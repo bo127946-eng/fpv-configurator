@@ -9,6 +9,14 @@ import 'xlib.dart';
 
 void main() => runApp(const MyApp());
 
+Color _withAlpha(Color color, double opacity) =>
+    color.withValues(alpha: opacity.clamp(0.0, 1.0));
+
+int _safeDivisions(double min, double max, int desired) {
+  if (!min.isFinite || !max.isFinite || max <= min) return 1;
+  return desired.clamp(1, 2000);
+}
+
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
@@ -27,7 +35,7 @@ class MyApp extends StatelessWidget {
           error: Colors.redAccent.shade700,
         ),
         scaffoldBackgroundColor: const Color(0xFF0A0A0A),
-        cardTheme: const CardTheme(
+        cardTheme: const CardThemeData(
           color: Color(0xFF141416),
           elevation: 0,
         ),
@@ -38,7 +46,8 @@ class MyApp extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide.none,
           ),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
           isDense: true,
         ),
       ),
@@ -101,9 +110,10 @@ class XFireDropdownCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: Colors.blueAccent.withOpacity(0.18),
+                    color: _withAlpha(Colors.blueAccent, 0.18),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
@@ -176,7 +186,7 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
+  late final AnimationController _controller;
 
   @override
   void initState() {
@@ -185,7 +195,6 @@ class _SplashScreenState extends State<SplashScreen>
       duration: const Duration(milliseconds: 2200),
       vsync: this,
     );
-    _controller.forward();
     _controller.addStatusListener((status) {
       if (status == AnimationStatus.completed && mounted) {
         Navigator.pushReplacement(
@@ -194,6 +203,7 @@ class _SplashScreenState extends State<SplashScreen>
         );
       }
     });
+    _controller.forward();
   }
 
   @override
@@ -230,19 +240,19 @@ class MainContainer extends StatefulWidget {
 
 class _MainContainerState extends State<MainContainer> {
   int _currentIndex = 0;
-  late StreamSubscription<String> _logSub;
+  StreamSubscription<String>? _logSub;
   StreamSubscription<UsbEvent>? _usbEventSub;
 
-  final List<Widget> _tabs = [
-    const InfoConnectionTab(),
-    const SettingsTab(),
-    const RemoteControlTab(),
-    const RadioTab(),
-    const ProfilesTab(),
-    const TerminalTab(),
+  final List<Widget> _tabs = const [
+    InfoConnectionTab(),
+    SettingsTab(),
+    RemoteControlTab(),
+    RadioTab(),
+    ProfilesTab(),
+    TerminalTab(),
   ];
 
-  final List<String> _tabNames = [
+  final List<String> _tabNames = const [
     "Инфо",
     "Полетный контроллер FC",
     "Пульт RC",
@@ -273,7 +283,7 @@ class _MainContainerState extends State<MainContainer> {
 
   @override
   void dispose() {
-    _logSub.cancel();
+    _logSub?.cancel();
     _usbEventSub?.cancel();
     super.dispose();
   }
@@ -328,7 +338,8 @@ class _MainContainerState extends State<MainContainer> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text("Отмена", style: TextStyle(color: Colors.white70)),
+            child:
+                const Text("Отмена", style: TextStyle(color: Colors.white70)),
           ),
         ],
       ),
@@ -365,7 +376,7 @@ class _MainContainerState extends State<MainContainer> {
 
       if (!mounted) return;
       final UsbDevice? chosen = await _pickUsbDevice(devices);
-      if (chosen == null) return;
+      if (chosen == null || !mounted) return;
 
       final bool connected = await SerialService.connectDevice(
         chosen,
@@ -418,7 +429,8 @@ class _MainContainerState extends State<MainContainer> {
                 dropdownColor: const Color(0xFF1C1C1E),
                 borderRadius: BorderRadius.circular(16),
                 isExpanded: true,
-                icon: const Icon(Icons.arrow_drop_down, color: Colors.amberAccent),
+                icon:
+                    const Icon(Icons.arrow_drop_down, color: Colors.amberAccent),
                 items: [
                   ...List.generate(_tabs.length, (index) {
                     return DropdownMenuItem<int>(
@@ -426,7 +438,8 @@ class _MainContainerState extends State<MainContainer> {
                       child: Text(
                         _tabNames[index],
                         style: TextStyle(
-                          color: index == 0 ? Colors.greenAccent : Colors.white,
+                          color:
+                              index == 0 ? Colors.greenAccent : Colors.white,
                           fontSize: 17,
                           fontWeight: FontWeight.bold,
                         ),
@@ -585,7 +598,8 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
                 child: Text(
                   "Изображение не найдено\n($imgTag.jpg)",
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 15, color: Colors.amberAccent),
+                  style: const TextStyle(
+                      fontSize: 15, color: Colors.amberAccent),
                 ),
               ),
             ),
@@ -639,9 +653,10 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
                     ),
                     const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 5),
                       decoration: BoxDecoration(
-                        color: Colors.blueAccent.withOpacity(0.2),
+                        color: _withAlpha(Colors.blueAccent, 0.2),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: const Text(
@@ -658,7 +673,8 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
                 const SizedBox(height: 10),
                 const Text(
                   'Аппаратно-программная экосистема\nдля управления дронами.\nМоторы: 2312, Пропы: 9450, 4S, LoRa RTX.',
-                  style: TextStyle(fontSize: 17, color: Colors.white70, height: 1.45),
+                  style: TextStyle(
+                      fontSize: 17, color: Colors.white70, height: 1.45),
                   softWrap: true,
                 ),
               ],
@@ -689,7 +705,8 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
         else
           ..._sections.map(
             (sec) => Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 11.0, vertical: 4.0),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 11.0, vertical: 4.0),
               child: Card(
                 margin: EdgeInsets.zero,
                 child: ExpansionTile(
@@ -757,6 +774,14 @@ class _ProfilesTabState extends State<ProfilesTab> {
   double get _maxKv =>
       _propSize <= 6.0 ? 2800.0 : (_propSize <= 8.0 ? 1800.0 : 950.0);
 
+  void _normalizeDependentRanges() {
+    _propPitch = _propPitch.clamp(_minPitch, _maxPitch);
+    _motorKv = _motorKv.clamp(_minKv, _maxKv);
+    final double minRint = _batteryCells * 3.0;
+    final double maxRint = _batteryCells * 30.0;
+    _totalRintMohm = _totalRintMohm.clamp(minRint, maxRint);
+  }
+
   Color _getCurrentColor(double ampPerMotor) {
     if (ampPerMotor <= 2.0) return Colors.greenAccent;
     if (ampPerMotor <= 2.75) return Colors.lightGreenAccent;
@@ -795,8 +820,10 @@ class _ProfilesTabState extends State<ProfilesTab> {
     const double cutoffLoadVoltagePerCell = 3.3;
 
     final double totalWeightKg = _auwGrams / 1000.0;
-    final double rInt = (_totalRintMohm / 1000.0)
-        .clamp((_batteryCells * 3.0) / 1000.0, (_batteryCells * 30.0) / 1000.0);
+    final double rInt = (_totalRintMohm / 1000.0).clamp(
+      (_batteryCells * 3.0) / 1000.0,
+      (_batteryCells * 30.0) / 1000.0,
+    );
     const double etaEsc = 0.96;
     const double etaMotor = 0.80;
 
@@ -812,11 +839,14 @@ class _ProfilesTabState extends State<ProfilesTab> {
     final double totalThrustGrams = thrustPerMotorGrams * 4.0;
     final double twr = totalThrustGrams / _auwGrams;
 
-    final double hoverThrustRatio = (_auwGrams / totalThrustGrams).clamp(0.12, 0.90);
-    final double hoverThrottle = (hoverThrustRatio * 100.0 * 1.18).clamp(15.0, 90.0);
+    final double hoverThrustRatio =
+        (_auwGrams / totalThrustGrams).clamp(0.12, 0.90);
+    final double hoverThrottle =
+        (hoverThrustRatio * 100.0 * 1.18).clamp(15.0, 90.0);
 
     final double frameRadiusM = _frameSizeMm / 2000.0;
-    final double momentOfInertia = totalWeightKg * math.pow(frameRadiusM, 2).toDouble();
+    final double momentOfInertia =
+        totalWeightKg * math.pow(frameRadiusM, 2).toDouble();
     final double behaviorMultiplier =
         _behaviorIndex == 0 ? 0.8 : (_behaviorIndex == 1 ? 1.0 : 1.35);
 
@@ -847,11 +877,13 @@ class _ProfilesTabState extends State<ProfilesTab> {
 
     final double loadVoltage = ocVoltageNominal - (hoverAmps * rInt);
     final double loadVPerCell = loadVoltage / _batteryCells;
-    final double batteryThermalLossWatts = math.pow(hoverAmps, 2).toDouble() * rInt;
+    final double batteryThermalLossWatts =
+        math.pow(hoverAmps, 2).toDouble() * rInt;
 
     final double cutoffOcvPerCell =
         cutoffLoadVoltagePerCell + (hoverAmps * rInt / _batteryCells);
-    final double usableOcvSpan = (4.2 - cutoffOcvPerCell.clamp(3.5, 4.1)).clamp(0.0, 0.7);
+    final double usableOcvSpan =
+        (4.2 - cutoffOcvPerCell.clamp(3.5, 4.1)).clamp(0.0, 0.7);
     final double usableFraction = (usableOcvSpan / 0.7).clamp(0.05, 0.88);
     final double usableBatteryAh = (_batteryMah / 1000.0) * usableFraction;
 
@@ -861,7 +893,8 @@ class _ProfilesTabState extends State<ProfilesTab> {
     final double thrustMultiplier30 = 1.0 / math.cos(tiltAngleRad30);
     final double powerMultiplier30 = math.pow(thrustMultiplier30, 1.5).toDouble();
     final double flightAmps30 = hoverAmps * powerMultiplier30;
-    final double dynamicFlightMinutes = (usableBatteryAh / flightAmps30) * 60.0 * 0.90;
+    final double dynamicFlightMinutes =
+        (usableBatteryAh / flightAmps30) * 60.0 * 0.90;
 
     final double tiltRad = _calcMaxTilt * math.pi / 180.0;
     final double maxTiltAmps =
@@ -869,11 +902,16 @@ class _ProfilesTabState extends State<ProfilesTab> {
     final double maxTiltVoltage = ocVoltageNominal - (maxTiltAmps * rInt);
 
     final double climbPowerMech = totalWeightKg * 9.81 * _calcMaxVz;
-    final double totalClimbEscPower = pEscIn + (climbPowerMech / (etaMotor * etaEsc));
-    final double aClimb = rInt, bClimb = -ocVoltageNominal, cClimb = totalClimbEscPower;
+    final double totalClimbEscPower =
+        pEscIn + (climbPowerMech / (etaMotor * etaEsc));
+    final double aClimb = rInt,
+        bClimb = -ocVoltageNominal,
+        cClimb = totalClimbEscPower;
     final double discClimb = (bClimb * bClimb) - (4 * aClimb * cClimb);
     double maxVzAmps = hoverAmps * 1.6;
-    if (discClimb >= 0) maxVzAmps = (-bClimb - math.sqrt(discClimb)) / (2 * aClimb);
+    if (discClimb >= 0) {
+      maxVzAmps = (-bClimb - math.sqrt(discClimb)) / (2 * aClimb);
+    }
     final double maxVzVoltage = ocVoltageNominal - (maxVzAmps * rInt);
 
     final double baseKp =
@@ -881,8 +919,10 @@ class _ProfilesTabState extends State<ProfilesTab> {
     const double baseKi = 0.010;
     final double baseKd = (baseKp * 0.035).clamp(0.005, 0.050);
 
-    final double rollPitchKp = double.parse((baseKp * behaviorMultiplier).toStringAsFixed(3));
-    final double rollPitchKd = double.parse((baseKd * behaviorMultiplier).toStringAsFixed(3));
+    final double rollPitchKp =
+        double.parse((baseKp * behaviorMultiplier).toStringAsFixed(3));
+    final double rollPitchKd =
+        double.parse((baseKd * behaviorMultiplier).toStringAsFixed(3));
     final double yawKp = (rollPitchKp * 1.2).clamp(0.3, 1.5);
     final double yawKd = (rollPitchKd * 0.4).clamp(0.0, 0.025);
 
@@ -933,16 +973,8 @@ class _ProfilesTabState extends State<ProfilesTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_propPitch < _minPitch) _propPitch = _minPitch;
-    if (_propPitch > _maxPitch) _propPitch = _maxPitch;
-    if (_motorKv < _minKv) _motorKv = _minKv;
-    if (_motorKv > _maxKv) _motorKv = _maxKv;
-
     final double minRint = _batteryCells * 3.0;
     final double maxRint = _batteryCells * 30.0;
-    if (_totalRintMohm < minRint) _totalRintMohm = minRint;
-    if (_totalRintMohm > maxRint) _totalRintMohm = maxRint;
-
     final optimal = calculateOptimalSettings();
 
     return ListView(
@@ -959,18 +991,25 @@ class _ProfilesTabState extends State<ProfilesTab> {
               value: _propSize,
               min: 5.0,
               max: 13.0,
-              divisions: 8,
+              divisions: _safeDivisions(5.0, 13.0, 8),
               unit: "\"",
-              onChanged: (v) => setState(() => _propSize = v),
+              onChanged: (v) => setState(() {
+                _propSize = v;
+                _normalizeDependentRanges();
+              }),
               onChangeEnd: (_) {},
             ),
             XFireSliderCard(
               title: "Шаг пропеллера",
               commandName: "prop_pitch_inch",
-              value: _propPitch,
+              value: _propPitch.clamp(_minPitch, _maxPitch),
               min: _minPitch,
               max: _maxPitch,
-              divisions: ((_maxPitch - _minPitch) * 10).round(),
+              divisions: _safeDivisions(
+                _minPitch,
+                _maxPitch,
+                ((_maxPitch - _minPitch) * 10).round(),
+              ),
               unit: "\"",
               onChanged: (v) => setState(() => _propPitch = v),
               onChangeEnd: (_) {},
@@ -980,15 +1019,16 @@ class _ProfilesTabState extends State<ProfilesTab> {
               commandName: "prop_blades",
               options: const ["2 лопасти", "3 лопасти"],
               selectedIndex: _bladesCount == 2 ? 0 : 1,
-              onSelected: (val) => setState(() => _bladesCount = val == 0 ? 2.0 : 3.0),
+              onSelected: (val) =>
+                  setState(() => _bladesCount = val == 0 ? 2.0 : 3.0),
             ),
             XFireSliderCard(
               title: "KV двигателя",
               commandName: "motor_kv",
-              value: _motorKv,
+              value: _motorKv.clamp(_minKv, _maxKv),
               min: _minKv,
               max: _maxKv,
-              divisions: 50,
+              divisions: _safeDivisions(_minKv, _maxKv, 50),
               unit: "KV",
               onChanged: (v) => setState(() => _motorKv = v),
               onChangeEnd: (_) {},
@@ -999,14 +1039,12 @@ class _ProfilesTabState extends State<ProfilesTab> {
               value: _batteryCells,
               min: 3.0,
               max: 6.0,
-              divisions: 3,
+              divisions: _safeDivisions(3.0, 6.0, 3),
               unit: "S",
               onChanged: (v) {
                 setState(() {
                   _batteryCells = v;
-                  final double newMin = _batteryCells * 3.0;
-                  final double newMax = _batteryCells * 30.0;
-                  _totalRintMohm = _totalRintMohm.clamp(newMin, newMax);
+                  _normalizeDependentRanges();
                 });
               },
               onChangeEnd: (_) {},
@@ -1014,10 +1052,11 @@ class _ProfilesTabState extends State<ProfilesTab> {
             XFireSliderCard(
               title: "Внутреннее сопротивление батареи\n(3-30 мОм/банку)",
               commandName: "bat_rint_mohm",
-              value: _totalRintMohm,
+              value: _totalRintMohm.clamp(minRint, maxRint),
               min: minRint,
               max: maxRint,
-              divisions: (maxRint - minRint).round().clamp(1, 200),
+              divisions:
+                  _safeDivisions(minRint, maxRint, (maxRint - minRint).round()),
               unit: "мОм",
               onChanged: (v) => setState(() => _totalRintMohm = v),
               onChangeEnd: (_) {},
@@ -1028,7 +1067,7 @@ class _ProfilesTabState extends State<ProfilesTab> {
               value: _calcMaxTilt,
               min: 1.0,
               max: 85.0,
-              divisions: 84,
+              divisions: _safeDivisions(1.0, 85.0, 84),
               unit: "°",
               onChanged: (v) => setState(() => _calcMaxTilt = v),
               onChangeEnd: (_) {},
@@ -1039,7 +1078,7 @@ class _ProfilesTabState extends State<ProfilesTab> {
               value: _calcMaxVz,
               min: 0.1,
               max: 10.0,
-              divisions: 99,
+              divisions: _safeDivisions(0.1, 10.0, 99),
               unit: "м/с",
               onChanged: (v) => setState(() => _calcMaxVz = v),
               onChangeEnd: (_) {},
@@ -1050,7 +1089,7 @@ class _ProfilesTabState extends State<ProfilesTab> {
               value: _auwGrams,
               min: 400.0,
               max: 3500.0,
-              divisions: 62,
+              divisions: _safeDivisions(400.0, 3500.0, 62),
               unit: "г",
               onChanged: (v) => setState(() => _auwGrams = v),
               onChangeEnd: (_) {},
@@ -1061,7 +1100,7 @@ class _ProfilesTabState extends State<ProfilesTab> {
               value: _batteryMah,
               min: 1300.0,
               max: 16000.0,
-              divisions: 58,
+              divisions: _safeDivisions(1300.0, 16000.0, 58),
               unit: "mAh",
               onChanged: (v) => setState(() => _batteryMah = v),
               onChangeEnd: (_) {},
@@ -1072,7 +1111,7 @@ class _ProfilesTabState extends State<ProfilesTab> {
               value: _frameSizeMm,
               min: 220.0,
               max: 650.0,
-              divisions: 43,
+              divisions: _safeDivisions(220.0, 650.0, 43),
               unit: "мм",
               onChanged: (v) => setState(() => _frameSizeMm = v),
               onChangeEnd: (_) {},
@@ -1119,7 +1158,8 @@ class _ProfilesTabState extends State<ProfilesTab> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                _calcResultRow("Тяговооруженность (TWR):", "${optimal['twr']} : 1", Colors.white),
+                _calcResultRow(
+                    "Тяговооруженность (TWR):", "${optimal['twr']} : 1", Colors.white),
                 _calcResultRow(
                   "Газ висения\n(Hover Throttle):",
                   "${optimal['hover_throttle']} %",
@@ -1223,6 +1263,7 @@ class _ProfilesTabState extends State<ProfilesTab> {
             _auwGrams = 1200.0;
             _batteryMah = 4000.0;
             _frameSizeMm = 450.0;
+            _normalizeDependentRanges();
           }),
         ),
         XFireBatchApplyCard(
@@ -1260,7 +1301,8 @@ class _ProfilesTabState extends State<ProfilesTab> {
           Expanded(
             child: Text(
               label,
-              style: const TextStyle(fontSize: 16, color: Colors.white70, height: 1.3),
+              style: const TextStyle(
+                  fontSize: 16, color: Colors.white70, height: 1.3),
               softWrap: true,
             ),
           ),
@@ -1385,7 +1427,9 @@ class DfuDiagnosticsPanel extends StatelessWidget {
     if (lower.contains("dnload")) {
       return "Причина: ошибка передачи блока прошивки (DFU_DNLOAD) или записи страницы Flash.";
     }
-    if (lower.contains("detach") || lower.contains("claim") || lower.contains("interface")) {
+    if (lower.contains("detach") ||
+        lower.contains("claim") ||
+        lower.contains("interface")) {
       return "Причина: не удалось захватить USB DFU интерфейс Android (проверьте разрешение USB Host и освобождение Serial-порта).";
     }
     if (lower.contains("not found") || lower.contains("не найден")) {
@@ -1405,7 +1449,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(
           color: status == DfuDiagStatus.error
-              ? Colors.redAccent.withOpacity(0.55)
+              ? _withAlpha(Colors.redAccent, 0.55)
               : Colors.white10,
         ),
       ),
@@ -1428,11 +1472,12 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                   decoration: BoxDecoration(
-                    color: _accentColor.withOpacity(0.18),
+                    color: _withAlpha(_accentColor, 0.18),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: _accentColor.withOpacity(0.5)),
+                    border: Border.all(color: _withAlpha(_accentColor, 0.5)),
                   ),
                   child: Text(
                     _statusBadgeText,
@@ -1470,9 +1515,10 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Colors.orangeAccent.withOpacity(0.12),
+                  color: _withAlpha(Colors.orangeAccent, 0.12),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.orangeAccent.withOpacity(0.45)),
+                  border:
+                      Border.all(color: _withAlpha(Colors.orangeAccent, 0.45)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1543,9 +1589,10 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.redAccent.withOpacity(0.12),
+                  color: _withAlpha(Colors.redAccent, 0.12),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.redAccent.withOpacity(0.45)),
+                  border:
+                      Border.all(color: _withAlpha(Colors.redAccent, 0.45)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1589,7 +1636,8 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                     icon: const Icon(Icons.usb_rounded, size: 18),
                     label: Text(
                       isScanningUsb ? "Поиск USB..." : "Проверить порты / DFU",
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.bold),
                     ),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.amberAccent,
@@ -1606,7 +1654,8 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.cyanAccent,
                     side: const BorderSide(color: Colors.white24),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 10),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
@@ -1634,13 +1683,17 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                             ),
                           );
                         },
-                  icon: const Icon(Icons.copy_rounded, size: 18, color: Colors.white70),
-                  label: const Text("Копировать лог", style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  icon: const Icon(Icons.copy_rounded,
+                      size: 18, color: Colors.white70),
+                  label: const Text("Копировать лог",
+                      style: TextStyle(color: Colors.white70, fontSize: 13)),
                 ),
                 TextButton.icon(
                   onPressed: entries.isEmpty ? null : onClearLog,
-                  icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.white70),
-                  label: const Text("Очистить", style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  icon: const Icon(Icons.delete_outline_rounded,
+                      size: 18, color: Colors.white70),
+                  label: const Text("Очистить",
+                      style: TextStyle(color: Colors.white70, fontSize: 13)),
                 ),
               ],
             ),
@@ -1828,14 +1881,18 @@ class _SettingsTabState extends State<SettingsTab> {
   @override
   void initState() {
     super.initState();
-    if (!_isDfuRunning && SerialService.isConnected && SerialService.usbPort != null) {
+    if (!_isDfuRunning &&
+        SerialService.isConnected &&
+        SerialService.usbPort != null) {
       unawaited(SerialService.sendCommand("mon"));
     }
   }
 
   @override
   void dispose() {
-    if (!_isDfuRunning && SerialService.isConnected && SerialService.usbPort != null) {
+    if (!_isDfuRunning &&
+        SerialService.isConnected &&
+        SerialService.usbPort != null) {
       unawaited(SerialService.sendCommand("stop"));
     }
     super.dispose();
@@ -1852,23 +1909,33 @@ class _SettingsTabState extends State<SettingsTab> {
 
   String _inferDfuStage(String msg) {
     final lower = msg.toLowerCase();
-    if (lower.contains("serial") || lower.contains("закрытие") || lower.contains("порт")) {
+    if (lower.contains("serial") ||
+        lower.contains("закрытие") ||
+        lower.contains("порт")) {
       return "PORT_CHECK";
     }
-    if (lower.contains("поиск") || lower.contains("find") || lower.contains("device")) {
+    if (lower.contains("поиск") ||
+        lower.contains("find") ||
+        lower.contains("device")) {
       return "USB_DISCOVERY";
     }
     if (lower.contains("getstatus")) return "DFU_GETSTATUS";
     if (lower.contains("clrstatus")) return "DFU_CLRSTATUS";
     if (lower.contains("abort")) return "DFU_ABORT";
     if (lower.contains("erase") || lower.contains("стиран")) return "DFU_ERASE";
-    if (lower.contains("dnload") || lower.contains("запис") || lower.contains("блок")) {
+    if (lower.contains("dnload") ||
+        lower.contains("запис") ||
+        lower.contains("блок")) {
       return "DFU_DNLOAD";
     }
-    if (lower.contains("manifest") || lower.contains("перезагруз") || lower.contains("reset")) {
+    if (lower.contains("manifest") ||
+        lower.contains("перезагруз") ||
+        lower.contains("reset")) {
       return "DFU_MANIFEST";
     }
-    if (lower.contains("успеш") || lower.contains("done") || lower.contains("complete")) {
+    if (lower.contains("успеш") ||
+        lower.contains("done") ||
+        lower.contains("complete")) {
       return "COMPLETE";
     }
     return "DFU_TRANSFER";
@@ -1901,10 +1968,13 @@ class _SettingsTabState extends State<SettingsTab> {
     });
   }
 
-  Future<(List<String>, List<String>)> _inspectBusAndConflicts(List<UsbDevice> devices) async {
+  Future<(List<String>, List<String>)> _inspectBusAndConflicts(
+      List<UsbDevice> devices) async {
     final warnings = <String>[];
 
-    if (SerialService.isConnected || SerialService.usbPort != null || SerialService.activeDevice != null) {
+    if (SerialService.isConnected ||
+        SerialService.usbPort != null ||
+        SerialService.activeDevice != null) {
       warnings.add(
         "SerialService всё ещё активен или удерживает порт (${_getSerialStateSummary()}).",
       );
@@ -1924,11 +1994,14 @@ class _SettingsTabState extends State<SettingsTab> {
       );
     }
 
-    final dfuCount = devices.where((d) => d.vid == 0x0483 && d.pid == 0xDF11).length;
+    final dfuCount =
+        devices.where((d) => d.vid == 0x0483 && d.pid == 0xDF11).length;
     if (dfuCount == 0) {
-      warnings.add("Устройство STM32 ROM DFU (VID 0x0483, PID 0xDF11) не найдено.");
+      warnings.add(
+          "Устройство STM32 ROM DFU (VID 0x0483, PID 0xDF11) не найдено.");
     } else if (dfuCount > 1) {
-      warnings.add("Найдено сразу $dfuCount устройств с PID 0xDF11 — оставьте только одно.");
+      warnings.add(
+          "Найдено сразу $dfuCount устройств с PID 0xDF11 — оставьте только одно.");
     }
 
     final summary = devices.map((d) {
@@ -1947,9 +2020,7 @@ class _SettingsTabState extends State<SettingsTab> {
       }
       final modeTag = isStmDfu
           ? "[STM32 ROM DFU — OK]"
-          : (isStmCdc
-              ? "[STM32 CDC/Serial — НЕ DFU]"
-              : "[Другое USB-устройство]");
+          : (isStmCdc ? "[STM32 CDC/Serial — НЕ DFU]" : "[Другое USB-устройство]");
       final name = (d.productName != null && d.productName!.trim().isNotEmpty)
           ? d.productName!.trim()
           : d.deviceName;
@@ -1976,25 +2047,32 @@ class _SettingsTabState extends State<SettingsTab> {
         _dfuProgress,
       );
     } catch (e) {
-      _recordDfuLog("PORT_CHECK", "Ошибка проверки портов/USB: $e", _dfuProgress, isError: true);
+      _recordDfuLog(
+          "PORT_CHECK", "Ошибка проверки портов/USB: $e", _dfuProgress,
+          isError: true);
     } finally {
       if (mounted) setState(() => _isScanningDfuUsb = false);
     }
   }
 
   Future<void> _forceReleaseSerial() async {
-    _recordDfuLog("PORT_CHECK", "Остановка мониторинга и освобождение SerialService...", _dfuProgress);
+    _recordDfuLog("PORT_CHECK",
+        "Остановка мониторинга и освобождение SerialService...", _dfuProgress);
     try {
       if (SerialService.isConnected && SerialService.usbPort != null) {
-        await SerialService.sendCommand("stop").timeout(const Duration(milliseconds: 500));
+        await SerialService.sendCommand("stop")
+            .timeout(const Duration(milliseconds: 500));
       }
     } catch (_) {}
 
     try {
       await SerialService.disconnect().timeout(const Duration(seconds: 2));
-      _recordDfuLog("PORT_CHECK", "SerialService освобождён (${_getSerialStateSummary()})", _dfuProgress);
+      _recordDfuLog("PORT_CHECK",
+          "SerialService освобождён (${_getSerialStateSummary()})", _dfuProgress);
     } catch (e) {
-      _recordDfuLog("PORT_CHECK", "Таймаут/ошибка при освобождении SerialService: $e", _dfuProgress, isError: true);
+      _recordDfuLog("PORT_CHECK",
+          "Таймаут/ошибка при освобождении SerialService: $e", _dfuProgress,
+          isError: true);
     }
     await Future.delayed(const Duration(milliseconds: 250));
     await _scanDfuDevicesManually();
@@ -2019,27 +2097,34 @@ class _SettingsTabState extends State<SettingsTab> {
       });
     }
 
-    _recordDfuLog("INIT", "Запуск прошивки assets/fc401.bin @ 0x08000000", 0.01);
+    _recordDfuLog(
+        "INIT", "Запуск прошивки assets/fc401.bin @ 0x08000000", 0.01);
 
     try {
-      _recordDfuLog("PORT_CHECK", "Состояние до отключения: ${_getSerialStateSummary()}", 0.02);
-      if (SerialService.isConnected || SerialService.usbPort != null || SerialService.activeDevice != null) {
+      _recordDfuLog("PORT_CHECK",
+          "Состояние до отключения: ${_getSerialStateSummary()}", 0.02);
+      if (SerialService.isConnected ||
+          SerialService.usbPort != null ||
+          SerialService.activeDevice != null) {
         const msg = "Остановка потока и закрытие USB Serial перед DFU...";
         onProgress(msg, 0.02);
         _recordDfuLog("PORT_CHECK", msg, 0.02);
         try {
           if (SerialService.isConnected && SerialService.usbPort != null) {
-            await SerialService.sendCommand("stop").timeout(const Duration(milliseconds: 500));
+            await SerialService.sendCommand("stop")
+                .timeout(const Duration(milliseconds: 500));
           }
         } catch (_) {}
         try {
           await SerialService.disconnect().timeout(const Duration(seconds: 3));
         } catch (e) {
-          _recordDfuLog("PORT_CHECK", "Предупреждение при disconnect(): $e", 0.03);
+          _recordDfuLog(
+              "PORT_CHECK", "Предупреждение при disconnect(): $e", 0.03);
         }
         await Future.delayed(const Duration(milliseconds: 350));
       }
-      _recordDfuLog("PORT_CHECK", "Состояние после отключения: ${_getSerialStateSummary()}", 0.04);
+      _recordDfuLog("PORT_CHECK",
+          "Состояние после отключения: ${_getSerialStateSummary()}", 0.04);
 
       final devices = await UsbSerial.listDevices();
       final (summary, warnings) = await _inspectBusAndConflicts(devices);
@@ -2051,7 +2136,8 @@ class _SettingsTabState extends State<SettingsTab> {
       }
       _recordDfuLog("USB_DISCOVERY", summary.join(" | "), 0.06);
       if (warnings.isNotEmpty) {
-        _recordDfuLog("PORT_CHECK", "Предупреждения: ${warnings.join(' ; ')}", 0.07);
+        _recordDfuLog(
+            "PORT_CHECK", "Предупреждения: ${warnings.join(' ; ')}", 0.07);
       }
 
       await Future.delayed(const Duration(milliseconds: 250));
@@ -2241,9 +2327,11 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
-  void _runCalOrTest(String cmd, String title, String message, {bool isWarning = false}) {
+  void _runCalOrTest(String cmd, String title, String message,
+      {bool isWarning = false}) {
     if (!SerialService.isConnected || SerialService.usbPort == null) {
-      showAppDialog(context, "Ошибка", "Устройство не подключено!", isError: true);
+      showAppDialog(context, "Ошибка", "Устройство не подключено!",
+          isError: true);
     } else {
       unawaited(SerialService.sendCommand(cmd));
       showAppDialog(context, title, message, isError: isWarning);
@@ -2267,10 +2355,12 @@ class _SettingsTabState extends State<SettingsTab> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label, style: const TextStyle(fontSize: 16, color: Colors.white70)),
+              Text(label,
+                  style: const TextStyle(fontSize: 16, color: Colors.white70)),
               Text(
                 "${value.toStringAsFixed(2)} $unit",
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color),
+                style: TextStyle(
+                    fontSize: 16, fontWeight: FontWeight.bold, color: color),
               ),
             ],
           ),
@@ -2312,7 +2402,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _rtxProtId,
               min: 0,
               max: 255,
-              divisions: 255,
+              divisions: _safeDivisions(0, 255, 255),
               unit: "",
               onChanged: (v) => setState(() => _rtxProtId = v),
               onChangeEnd: (_) {},
@@ -2323,7 +2413,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _rtxId,
               min: 0,
               max: 65535,
-              divisions: 255,
+              divisions: _safeDivisions(0, 65535, 255),
               unit: "",
               onChanged: (v) => setState(() => _rtxId = v),
               onChangeEnd: (_) {},
@@ -2399,10 +2489,11 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _fltEscLimit,
               min: 1.0,
               max: 250.0,
-              divisions: 249,
+              divisions: _safeDivisions(1.0, 250.0, 249),
               unit: "",
               onChanged: (v) => setState(() => _fltEscLimit = v),
-              onChangeEnd: (v) => _sendIfConnected("flt_esc_limit ${v.toStringAsFixed(1)}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("flt_esc_limit ${v.toStringAsFixed(1)}"),
             ),
             XFireActionCard(
               title: "Полная калибровка IMU (гиро + акс)",
@@ -2503,10 +2594,11 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _magBiasX,
               min: -2000.0,
               max: 2000.0,
-              divisions: 4000,
+              divisions: _safeDivisions(-2000.0, 2000.0, 2000),
               unit: "",
               onChanged: (v) => setState(() => _magBiasX = v),
-              onChangeEnd: (v) => _sendIfConnected("mag_bias_x ${v.toStringAsFixed(1)}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("mag_bias_x ${v.toStringAsFixed(1)}"),
             ),
             XFireSliderCard(
               title: "Смещение магнитометра по Y",
@@ -2514,10 +2606,11 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _magBiasY,
               min: -2000.0,
               max: 2000.0,
-              divisions: 4000,
+              divisions: _safeDivisions(-2000.0, 2000.0, 2000),
               unit: "",
               onChanged: (v) => setState(() => _magBiasY = v),
-              onChangeEnd: (v) => _sendIfConnected("mag_bias_y ${v.toStringAsFixed(1)}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("mag_bias_y ${v.toStringAsFixed(1)}"),
             ),
             XFireSliderCard(
               title: "Смещение магнитометра по Z",
@@ -2525,10 +2618,11 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _magBiasZ,
               min: -2000.0,
               max: 2000.0,
-              divisions: 4000,
+              divisions: _safeDivisions(-2000.0, 2000.0, 2000),
               unit: "",
               onChanged: (v) => setState(() => _magBiasZ = v),
-              onChangeEnd: (v) => _sendIfConnected("mag_bias_z ${v.toStringAsFixed(1)}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("mag_bias_z ${v.toStringAsFixed(1)}"),
             ),
             XFireActionCard(
               title: "Калибровка магнитометра (8 сек)",
@@ -2665,7 +2759,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _lidarFilterAlpha,
               min: 0.001,
               max: 1.0,
-              divisions: 999,
+              divisions: _safeDivisions(0.001, 1.0, 999),
               unit: "",
               onChanged: (v) => setState(() => _lidarFilterAlpha = v),
               onChangeEnd: (v) =>
@@ -2677,7 +2771,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _lidarOffsetM,
               min: -5.0,
               max: 5.0,
-              divisions: 1000,
+              divisions: _safeDivisions(-5.0, 5.0, 1000),
               unit: "м",
               onChanged: (v) => setState(() => _lidarOffsetM = v),
               onChangeEnd: (v) =>
@@ -2750,7 +2844,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _vtxMhz,
               min: 5000,
               max: 6000,
-              divisions: 1000,
+              divisions: _safeDivisions(5000, 6000, 1000),
               unit: "МГц",
               onChanged: (v) => setState(() => _vtxMhz = v),
               onChangeEnd: (v) => _sendIfConnected("vtx_mhz ${v.round()}"),
@@ -2761,7 +2855,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _vtxMw,
               min: 1,
               max: 10000,
-              divisions: 9999,
+              divisions: _safeDivisions(1, 10000, 1999),
               unit: "мВт",
               onChanged: (v) => setState(() => _vtxMw = v),
               onChangeEnd: (v) => _sendIfConnected("vtx_mw ${v.round()}"),
@@ -2801,7 +2895,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _batScaleV,
               min: 0.1,
               max: 50.0,
-              divisions: 499,
+              divisions: _safeDivisions(0.1, 50.0, 499),
               unit: "",
               onChanged: (v) => setState(() => _batScaleV = v),
               onChangeEnd: (v) =>
@@ -2813,7 +2907,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _batVMax,
               min: 7.0,
               max: 25.2,
-              divisions: 182,
+              divisions: _safeDivisions(7.0, 25.2, 182),
               unit: "В",
               onChanged: (v) => setState(() => _batVMax = v),
               onChangeEnd: (v) =>
@@ -2834,7 +2928,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _batFilterAlpha,
               min: 0.001,
               max: 1.0,
-              divisions: 999,
+              divisions: _safeDivisions(0.001, 1.0, 999),
               unit: "",
               onChanged: (v) => setState(() => _batFilterAlpha = v),
               onChangeEnd: (v) =>
@@ -2846,7 +2940,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _batOffsetA,
               min: -200.0,
               max: 200.0,
-              divisions: 4000,
+              divisions: _safeDivisions(-200.0, 200.0, 2000),
               unit: "А",
               onChanged: (v) => setState(() => _batOffsetA = v),
               onChangeEnd: (v) =>
@@ -2858,7 +2952,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _batScaleA,
               min: 0.05,
               max: 20.0,
-              divisions: 399,
+              divisions: _safeDivisions(0.05, 20.0, 399),
               unit: "",
               onChanged: (v) => setState(() => _batScaleA = v),
               onChangeEnd: (v) =>
@@ -2870,7 +2964,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _calBatVoltageArg,
               min: 5.0,
               max: 25.2,
-              divisions: 202,
+              divisions: _safeDivisions(5.0, 25.2, 202),
               unit: "В",
               onChanged: (v) => setState(() => _calBatVoltageArg = v),
               onChangeEnd: (_) {},
@@ -2899,7 +2993,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _calCurrAmpsArg,
               min: 0.1,
               max: 150.0,
-              divisions: 1499,
+              divisions: _safeDivisions(0.1, 150.0, 1499),
               unit: "А",
               onChanged: (v) => setState(() => _calCurrAmpsArg = v),
               onChangeEnd: (_) {},
@@ -2960,7 +3054,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _fmRollMax,
               min: 1.0,
               max: 85.0,
-              divisions: 840,
+              divisions: _safeDivisions(1.0, 85.0, 840),
               unit: "°",
               onChanged: (v) => setState(() => _fmRollMax = v),
               onChangeEnd: (v) =>
@@ -2972,7 +3066,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _fmPitchMax,
               min: 1.0,
               max: 85.0,
-              divisions: 840,
+              divisions: _safeDivisions(1.0, 85.0, 840),
               unit: "°",
               onChanged: (v) => setState(() => _fmPitchMax = v),
               onChangeEnd: (v) =>
@@ -2984,7 +3078,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _fmVzSpeedMax,
               min: 0.1,
               max: 10.0,
-              divisions: 99,
+              divisions: _safeDivisions(0.1, 10.0, 99),
               unit: "м/с",
               onChanged: (v) => setState(() => _fmVzSpeedMax = v),
               onChangeEnd: (v) =>
@@ -2996,7 +3090,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _rcRate,
               min: 0.01,
               max: 2.5,
-              divisions: 249,
+              divisions: _safeDivisions(0.01, 2.5, 249),
               unit: "",
               onChanged: (v) => setState(() => _rcRate = v),
               onChangeEnd: (v) =>
@@ -3008,7 +3102,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _rcSuperExpo,
               min: 0.0,
               max: 1.0,
-              divisions: 100,
+              divisions: _safeDivisions(0.0, 1.0, 100),
               unit: "",
               onChanged: (v) => setState(() => _rcSuperExpo = v),
               onChangeEnd: (v) =>
@@ -3020,7 +3114,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _rcStickExpo,
               min: 0.0,
               max: 1.0,
-              divisions: 100,
+              divisions: _safeDivisions(0.0, 1.0, 100),
               unit: "",
               onChanged: (v) => setState(() => _rcStickExpo = v),
               onChangeEnd: (v) =>
@@ -3032,7 +3126,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _rcYawRate,
               min: 0.01,
               max: 2.5,
-              divisions: 249,
+              divisions: _safeDivisions(0.01, 2.5, 249),
               unit: "",
               onChanged: (v) => setState(() => _rcYawRate = v),
               onChangeEnd: (v) =>
@@ -3044,7 +3138,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _rcYawSuperExpo,
               min: 0.0,
               max: 1.0,
-              divisions: 100,
+              divisions: _safeDivisions(0.0, 1.0, 100),
               unit: "",
               onChanged: (v) => setState(() => _rcYawSuperExpo = v),
               onChangeEnd: (v) =>
@@ -3056,7 +3150,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _rcYawExpo,
               min: 0.0,
               max: 1.0,
-              divisions: 100,
+              divisions: _safeDivisions(0.0, 1.0, 100),
               unit: "",
               onChanged: (v) => setState(() => _rcYawExpo = v),
               onChangeEnd: (v) =>
@@ -3068,7 +3162,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _rcDeadband,
               min: 0.0,
               max: 200.0,
-              divisions: 200,
+              divisions: _safeDivisions(0.0, 200.0, 200),
               unit: "",
               onChanged: (v) => setState(() => _rcDeadband = v),
               onChangeEnd: (v) =>
@@ -3080,7 +3174,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _rcHorizonTransition,
               min: 0.05,
               max: 1.0,
-              divisions: 95,
+              divisions: _safeDivisions(0.05, 1.0, 95),
               unit: "",
               onChanged: (v) => setState(() => _rcHorizonTransition = v),
               onChangeEnd: (v) => _sendIfConnected(
@@ -3093,7 +3187,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _rcFilterSmoothing,
               min: 0.001,
               max: 1.0,
-              divisions: 999,
+              divisions: _safeDivisions(0.001, 1.0, 999),
               unit: "",
               onChanged: (v) => setState(() => _rcFilterSmoothing = v),
               onChangeEnd: (v) => _sendIfConnected(
@@ -3153,7 +3247,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _batFsV,
               min: 5.0,
               max: 25.0,
-              divisions: 200,
+              divisions: _safeDivisions(5.0, 25.0, 200),
               unit: "В",
               onChanged: (v) => setState(() => _batFsV = v),
               onChangeEnd: (v) =>
@@ -3165,7 +3259,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _fsVzSpeed,
               min: 0.05,
               max: 10.0,
-              divisions: 199,
+              divisions: _safeDivisions(0.05, 10.0, 199),
               unit: "м/с",
               onChanged: (v) => setState(() => _fsVzSpeed = v),
               onChangeEnd: (v) =>
@@ -3224,7 +3318,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _gyroFilterAlpha,
               min: 0.001,
               max: 1.0,
-              divisions: 999,
+              divisions: _safeDivisions(0.001, 1.0, 999),
               unit: "",
               onChanged: (v) => setState(() => _gyroFilterAlpha = v),
               onChangeEnd: (v) =>
@@ -3236,7 +3330,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _accFilterAlpha,
               min: 0.001,
               max: 1.0,
-              divisions: 999,
+              divisions: _safeDivisions(0.001, 1.0, 999),
               unit: "",
               onChanged: (v) => setState(() => _accFilterAlpha = v),
               onChangeEnd: (v) =>
@@ -3248,7 +3342,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _filterNotchFreq,
               min: 20.0,
               max: 120.0,
-              divisions: 1000,
+              divisions: _safeDivisions(20.0, 120.0, 1000),
               unit: "Гц",
               onChanged: (v) => setState(() => _filterNotchFreq = v),
               onChangeEnd: (v) =>
@@ -3260,7 +3354,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _filterNotchBw,
               min: 1.0,
               max: 100.0,
-              divisions: 990,
+              divisions: _safeDivisions(1.0, 100.0, 990),
               unit: "Гц",
               onChanged: (v) => setState(() => _filterNotchBw = v),
               onChangeEnd: (v) =>
@@ -3272,7 +3366,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: _fltAmb,
               min: 0.001,
               max: 1.0,
-              divisions: 999,
+              divisions: _safeDivisions(0.001, 1.0, 999),
               unit: "",
               onChanged: (v) {
                 setState(() {
@@ -3289,7 +3383,7 @@ class _SettingsTabState extends State<SettingsTab> {
               value: safeFltAmbMinVal,
               min: 0.0005,
               max: safeFltAmbMinMax,
-              divisions: 995,
+              divisions: _safeDivisions(0.0005, safeFltAmbMinMax, 995),
               unit: "",
               onChanged: (v) => setState(() => _fltAmbMin = v),
               onChangeEnd: (v) =>
@@ -3517,13 +3611,15 @@ class _SettingsTabState extends State<SettingsTab> {
                 return Column(
                   children: [
                     Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 13, vertical: 4),
+                      margin: const EdgeInsets.symmetric(
+                          horizontal: 13, vertical: 4),
                       padding: const EdgeInsets.all(8),
                       height: 260,
                       decoration: BoxDecoration(
                         color: Colors.black,
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.white.withOpacity(0.06)),
+                        border:
+                            Border.all(color: _withAlpha(Colors.white, 0.06)),
                       ),
                       child: Column(
                         children: [
@@ -3557,7 +3653,8 @@ class _SettingsTabState extends State<SettingsTab> {
                                         maxVal: 90,
                                         isLeftSide: true,
                                       ),
-                                      size: const Size(double.infinity, double.infinity),
+                                      size: const Size(
+                                          double.infinity, double.infinity),
                                     ),
                                   ),
                                 ),
@@ -3574,7 +3671,8 @@ class _SettingsTabState extends State<SettingsTab> {
                                             pitch: SerialService.gyroPitch,
                                           ),
                                         ),
-                                        const Icon(Icons.add, color: Colors.white, size: 24),
+                                        const Icon(Icons.add,
+                                            color: Colors.white, size: 24),
                                       ],
                                     ),
                                   ),
@@ -3590,7 +3688,8 @@ class _SettingsTabState extends State<SettingsTab> {
                                         maxVal: 90,
                                         isLeftSide: false,
                                       ),
-                                      size: const Size(double.infinity, double.infinity),
+                                      size: const Size(
+                                          double.infinity, double.infinity),
                                     ),
                                   ),
                                 ),
@@ -3617,7 +3716,8 @@ class _SettingsTabState extends State<SettingsTab> {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 13.0, vertical: 4.0),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 13.0, vertical: 4.0),
                       child: Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -3708,7 +3808,8 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         XFireExpansionCard(
           title: "Прошивка DFU и память Flash",
-          subtitle: "Сохранение в ОЗУ->Flash (save),\nсводка (info) и прошивка STM32F401 по DFU",
+          subtitle:
+              "Сохранение в ОЗУ->Flash (save),\nсводка (info) и прошивка STM32F401 по DFU",
           icon: Icons.memory,
           children: [
             XFireActionCard(
@@ -3732,7 +3833,8 @@ class _SettingsTabState extends State<SettingsTab> {
             XFireFlashCard(
               title: "Прошить STM32F401 по DFU\n(v3.22)",
               targetName: "Полетный контроллер STM32F401 (DFU)",
-              onFlash: (onProgress) => _runDfuWithFullDiagnostics(onProgress),
+              onFlash: (onProgress) =>
+                  _runDfuWithFullDiagnostics(onProgress),
             ),
             DfuDiagnosticsPanel(
               status: _dfuStatus,
@@ -3873,7 +3975,7 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
               value: _rx58Ch,
               min: 0,
               max: 39,
-              divisions: 39,
+              divisions: _safeDivisions(0, 39, 39),
               unit: "CH",
               onChanged: (v) => setState(() => _rx58Ch = v),
               onChangeEnd: (v) => _sendIfConnected("rx58_ch ${v.round()}"),
@@ -3891,7 +3993,7 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
               value: _vtxCh0,
               min: 0,
               max: 39,
-              divisions: 39,
+              divisions: _safeDivisions(0, 39, 39),
               unit: "CH",
               onChanged: (v) => setState(() => _vtxCh0 = v),
               onChangeEnd: (v) => _sendIfConnected("vtx_ch0 ${v.round()}"),
@@ -3902,7 +4004,7 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
               value: _vtxCh1,
               min: 0,
               max: 39,
-              divisions: 39,
+              divisions: _safeDivisions(0, 39, 39),
               unit: "CH",
               onChanged: (v) => setState(() => _vtxCh1 = v),
               onChangeEnd: (v) => _sendIfConnected("vtx_ch1 ${v.round()}"),
@@ -3913,7 +4015,7 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
               value: _vtxCh2,
               min: 0,
               max: 39,
-              divisions: 39,
+              divisions: _safeDivisions(0, 39, 39),
               unit: "CH",
               onChanged: (v) => setState(() => _vtxCh2 = v),
               onChangeEnd: (v) => _sendIfConnected("vtx_ch2 ${v.round()}"),
@@ -3924,7 +4026,7 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
               value: _vtxCh3,
               min: 0,
               max: 39,
-              divisions: 39,
+              divisions: _safeDivisions(0, 39, 39),
               unit: "CH",
               onChanged: (v) => setState(() => _vtxCh3 = v),
               onChangeEnd: (v) => _sendIfConnected("vtx_ch3 ${v.round()}"),
@@ -3942,10 +4044,11 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
               value: _vtxRssiTh,
               min: 0,
               max: 100,
-              divisions: 100,
+              divisions: _safeDivisions(0, 100, 100),
               unit: "%",
               onChanged: (v) => setState(() => _vtxRssiTh = v),
-              onChangeEnd: (v) => _sendIfConnected("vtx_rssi_th ${v.round()}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("vtx_rssi_th ${v.round()}"),
             ),
             XFireSliderCard(
               title: "Гистерезис вокруг порога RSSI\n(th - hyst / th + hyst)",
@@ -3953,10 +4056,11 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
               value: _vtxRssiHyst,
               min: 0,
               max: 40,
-              divisions: 40,
+              divisions: _safeDivisions(0, 40, 40),
               unit: "%",
               onChanged: (v) => setState(() => _vtxRssiHyst = v),
-              onChangeEnd: (v) => _sendIfConnected("vtx_rssi_hyst ${v.round()}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("vtx_rssi_hyst ${v.round()}"),
             ),
             XFireSwitchCard(
               title: "Старт в AUTO RSSI\n(выкл = старт в MIN / ступень 0)",
@@ -3968,9 +4072,13 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
               },
             ),
             XFireSegmentedCard(
-              title: "Режим кнопки VTX\n(при vtx_btn_mode = 0 старт по vtx_auto_start)",
+              title:
+                  "Режим кнопки VTX\n(при vtx_btn_mode = 0 старт по vtx_auto_start)",
               commandName: "vtx_btn_mode",
-              options: const ["0: MIN <-> AUTO RSSI", "1: MIN <-> MAX (ст. 3)"],
+              options: const [
+                "0: MIN <-> AUTO RSSI",
+                "1: MIN <-> MAX (ст. 3)"
+              ],
               selectedIndex: _vtxBtnMode.clamp(0, 1),
               onSelected: (val) {
                 setState(() => _vtxBtnMode = val);
@@ -4033,7 +4141,7 @@ class _RadioTabState extends State<RadioTab> {
   double _dipoleTopWireSqMm = 1.0;
   double _kharchenkoWireSqMm = 2.0;
 
-  final List<double> _bwTable = [
+  final List<double> _bwTable = const [
     7800.0,
     10400.0,
     15600.0,
@@ -4045,7 +4153,7 @@ class _RadioTabState extends State<RadioTab> {
     250000.0,
     500000.0,
   ];
-  final Map<int, double> _snrTable = {
+  final Map<int, double> _snrTable = const {
     6: -5.0,
     7: -7.5,
     8: -10.0,
@@ -4071,11 +4179,10 @@ class _RadioTabState extends State<RadioTab> {
   double get _bakFreqMhz => _bandBaseMhz(_rtxBand.round()) + (_bakChan * 0.2);
 
   int _parseByte(String raw, {int fallback = 0x12}) {
-    final cleaned = raw.trim().toLowerCase().replaceFirst('0x', '');
-    final parsed = int.tryParse(
-      cleaned,
-      radix: raw.trim().toLowerCase().startsWith('0x') ? 16 : 10,
-    );
+    final trimmed = raw.trim().toLowerCase();
+    final isHex = trimmed.startsWith('0x');
+    final cleaned = isHex ? trimmed.substring(2) : trimmed;
+    final parsed = int.tryParse(cleaned, radix: isHex ? 16 : 10);
     if (parsed == null) return fallback;
     return parsed.clamp(0, 255);
   }
@@ -4110,7 +4217,11 @@ class _RadioTabState extends State<RadioTab> {
     final distanceKm =
         math.pow(10.0, (maxPathLoss - 32.44 - freqLog) / 20.0).toDouble();
     final bitRate = _calculateAirDataRate(bw, sf, cr);
-    return {'sensitivity': sensitivity, 'distanceKm': distanceKm, 'bitRate': bitRate};
+    return {
+      'sensitivity': sensitivity,
+      'distanceKm': distanceKm,
+      'bitRate': bitRate
+    };
   }
 
   Map<String, dynamic> _calculateAntennaDimensions() {
@@ -4125,11 +4236,13 @@ class _RadioTabState extends State<RadioTab> {
 
     final radiusBot = _dipoleTubeDiameterMm / 2.0;
     final kFactorDipoleBot =
-        (0.97 - (2.5 / (2.0 * math.log(lambdaMm / radiusBot)))) / dielectricLoading;
+        (0.97 - (2.5 / (2.0 * math.log(lambdaMm / radiusBot)))) /
+            dielectricLoading;
 
     final radiusTop = math.sqrt(_dipoleTopWireSqMm / math.pi);
     final kFactorDipoleTop =
-        (0.97 - (2.0 / (2.0 * math.log(lambdaMm / radiusTop)))) / dielectricLoading;
+        (0.97 - (2.0 / (2.0 * math.log(lambdaMm / radiusTop)))) /
+            dielectricLoading;
 
     final dipoleArmTopMm = quarterLambda * kFactorDipoleTop - 0.006;
     final dipoleArmBotMm = quarterLambda * kFactorDipoleBot - 0.006;
@@ -4138,7 +4251,8 @@ class _RadioTabState extends State<RadioTab> {
             (1.8 /
                 (2.0 *
                     math.log(
-                      lambdaMm / (2.0 * math.sqrt(_kharchenkoWireSqMm / math.pi)),
+                      lambdaMm /
+                          (2.0 * math.sqrt(_kharchenkoWireSqMm / math.pi)),
                     ))));
 
     return {
@@ -4199,10 +4313,10 @@ class _RadioTabState extends State<RadioTab> {
 
   @override
   Widget build(BuildContext context) {
-    final priResults =
-        _calculateLinkBudget(_priFreqMhz, _priBw, _priSf, _priCr, _priPower);
-    final bakResults =
-        _calculateLinkBudget(_bakFreqMhz, _bakBw, _bakSf, _bakCr, _bakPower);
+    final priResults = _calculateLinkBudget(
+        _priFreqMhz, _priBw, _priSf, _priCr, _priPower);
+    final bakResults = _calculateLinkBudget(
+        _bakFreqMhz, _bakBw, _bakSf, _bakCr, _bakPower);
     final antResults = _calculateAntennaDimensions();
     final syncByte = _parseByte(_rtxSyncWordHex, fallback: 0x12);
 
@@ -4220,10 +4334,11 @@ class _RadioTabState extends State<RadioTab> {
               value: _rtxProtId,
               min: 0,
               max: 255,
-              divisions: 255,
+              divisions: _safeDivisions(0, 255, 255),
               unit: "",
               onChanged: (v) => setState(() => _rtxProtId = v),
-              onChangeEnd: (v) => _sendIfConnected("rtx_prot_id ${v.round()}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("rtx_prot_id ${v.round()}"),
             ),
             XFireSliderCard(
               title: "Уникальный ID пары / сети",
@@ -4231,7 +4346,7 @@ class _RadioTabState extends State<RadioTab> {
               value: _rtxId,
               min: 0,
               max: 65535,
-              divisions: 255,
+              divisions: _safeDivisions(0, 65535, 255),
               unit: "",
               onChanged: (v) => setState(() => _rtxId = v),
               onChangeEnd: (v) => _sendIfConnected("rtx_id ${v.round()}"),
@@ -4279,7 +4394,7 @@ class _RadioTabState extends State<RadioTab> {
               value: _rtxAddr,
               min: 0,
               max: 255,
-              divisions: 255,
+              divisions: _safeDivisions(0, 255, 255),
               unit: "",
               onChanged: (v) => setState(() => _rtxAddr = v),
               onChangeEnd: (v) => _sendIfConnected("rtx_addr ${v.round()}"),
@@ -4334,10 +4449,11 @@ class _RadioTabState extends State<RadioTab> {
               value: _priChan,
               min: 0,
               max: 255,
-              divisions: 255,
+              divisions: _safeDivisions(0, 255, 255),
               unit: "",
               onChanged: (v) => setState(() => _priChan = v),
-              onChangeEnd: (v) => _sendIfConnected("rtx_pri_chan ${v.round()}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("rtx_pri_chan ${v.round()}"),
             ),
             XFireSliderCard(
               title: "Spreading Factor\n(SF6..SF12)",
@@ -4345,7 +4461,7 @@ class _RadioTabState extends State<RadioTab> {
               value: _priSf,
               min: 6,
               max: 12,
-              divisions: 6,
+              divisions: _safeDivisions(6, 12, 6),
               unit: "",
               onChanged: (v) => setState(() => _priSf = v),
               onChangeEnd: (v) => _sendIfConnected("rtx_pri_sf ${v.round()}"),
@@ -4356,7 +4472,7 @@ class _RadioTabState extends State<RadioTab> {
               value: _priBw,
               min: 0,
               max: 9,
-              divisions: 9,
+              divisions: _safeDivisions(0, 9, 9),
               unit: "",
               onChanged: (v) => setState(() => _priBw = v),
               onChangeEnd: (v) => _sendIfConnected("rtx_pri_bw ${v.round()}"),
@@ -4367,7 +4483,7 @@ class _RadioTabState extends State<RadioTab> {
               value: _priCr,
               min: 1,
               max: 4,
-              divisions: 3,
+              divisions: _safeDivisions(1, 4, 3),
               unit: "",
               onChanged: (v) => setState(() => _priCr = v),
               onChangeEnd: (v) => _sendIfConnected("rtx_pri_cr ${v.round()}"),
@@ -4378,13 +4494,15 @@ class _RadioTabState extends State<RadioTab> {
               value: _priPower,
               min: -9,
               max: 22,
-              divisions: 31,
+              divisions: _safeDivisions(-9, 22, 31),
               unit: "дБм",
               onChanged: (v) => setState(() => _priPower = v),
-              onChangeEnd: (v) => _sendIfConnected("rtx_pri_power ${v.round()}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("rtx_pri_power ${v.round()}"),
             ),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 13.0, vertical: 6.0),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 13.0, vertical: 6.0),
               child: RtxLinkCalculatorCard(
                 title: "Оценка основного канала",
                 themeColor: Colors.blueAccent,
@@ -4393,8 +4511,10 @@ class _RadioTabState extends State<RadioTab> {
                 distKm: priResults['distanceKm'],
                 bitRate: priResults['bitRate'],
                 sensitivityProgress:
-                    ((priResults['sensitivity'] - (-140.0)) / 40.0).clamp(0.0, 1.0),
-                bitRateProgress: (priResults['bitRate'] / 30000.0).clamp(0.0, 1.0),
+                    ((priResults['sensitivity'] - (-140.0)) / 40.0)
+                        .clamp(0.0, 1.0),
+                bitRateProgress:
+                    (priResults['bitRate'] / 30000.0).clamp(0.0, 1.0),
               ),
             ),
             XFireResetCard(
@@ -4424,10 +4544,11 @@ class _RadioTabState extends State<RadioTab> {
               value: _bakChan,
               min: 0,
               max: 255,
-              divisions: 255,
+              divisions: _safeDivisions(0, 255, 255),
               unit: "",
               onChanged: (v) => setState(() => _bakChan = v),
-              onChangeEnd: (v) => _sendIfConnected("rtx_bak_chan ${v.round()}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("rtx_bak_chan ${v.round()}"),
             ),
             XFireSliderCard(
               title: "Spreading Factor\n(SF6..SF12)",
@@ -4435,7 +4556,7 @@ class _RadioTabState extends State<RadioTab> {
               value: _bakSf,
               min: 6,
               max: 12,
-              divisions: 6,
+              divisions: _safeDivisions(6, 12, 6),
               unit: "",
               onChanged: (v) => setState(() => _bakSf = v),
               onChangeEnd: (v) => _sendIfConnected("rtx_bak_sf ${v.round()}"),
@@ -4446,7 +4567,7 @@ class _RadioTabState extends State<RadioTab> {
               value: _bakBw,
               min: 0,
               max: 9,
-              divisions: 9,
+              divisions: _safeDivisions(0, 9, 9),
               unit: "",
               onChanged: (v) => setState(() => _bakBw = v),
               onChangeEnd: (v) => _sendIfConnected("rtx_bak_bw ${v.round()}"),
@@ -4457,7 +4578,7 @@ class _RadioTabState extends State<RadioTab> {
               value: _bakCr,
               min: 1,
               max: 4,
-              divisions: 3,
+              divisions: _safeDivisions(1, 4, 3),
               unit: "",
               onChanged: (v) => setState(() => _bakCr = v),
               onChangeEnd: (v) => _sendIfConnected("rtx_bak_cr ${v.round()}"),
@@ -4468,13 +4589,15 @@ class _RadioTabState extends State<RadioTab> {
               value: _bakPower,
               min: -9,
               max: 22,
-              divisions: 31,
+              divisions: _safeDivisions(-9, 22, 31),
               unit: "дБм",
               onChanged: (v) => setState(() => _bakPower = v),
-              onChangeEnd: (v) => _sendIfConnected("rtx_bak_power ${v.round()}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("rtx_bak_power ${v.round()}"),
             ),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 13.0, vertical: 6.0),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 13.0, vertical: 6.0),
               child: RtxLinkCalculatorCard(
                 title: "Оценка резервного канала",
                 themeColor: Colors.amberAccent,
@@ -4483,8 +4606,10 @@ class _RadioTabState extends State<RadioTab> {
                 distKm: bakResults['distanceKm'],
                 bitRate: bakResults['bitRate'],
                 sensitivityProgress:
-                    ((bakResults['sensitivity'] - (-140.0)) / 40.0).clamp(0.0, 1.0),
-                bitRateProgress: (bakResults['bitRate'] / 30000.0).clamp(0.0, 1.0),
+                    ((bakResults['sensitivity'] - (-140.0)) / 40.0)
+                        .clamp(0.0, 1.0),
+                bitRateProgress:
+                    (bakResults['bitRate'] / 30000.0).clamp(0.0, 1.0),
               ),
             ),
             XFireResetCard(
@@ -4541,7 +4666,7 @@ class TerminalTab extends StatefulWidget {
 
 class _TerminalTabState extends State<TerminalTab> {
   final TextEditingController _cmdController = TextEditingController();
-  late StreamSubscription<String> _logSub;
+  StreamSubscription<String>? _logSub;
   String _displayLog = "";
 
   @override
@@ -4555,7 +4680,7 @@ class _TerminalTabState extends State<TerminalTab> {
 
   @override
   void dispose() {
-    _logSub.cancel();
+    _logSub?.cancel();
     _cmdController.dispose();
     super.dispose();
   }
@@ -4579,7 +4704,8 @@ class _TerminalTabState extends State<TerminalTab> {
                 child: TextField(
                   controller: _cmdController,
                   style: const TextStyle(fontSize: 17, fontFamily: 'monospace'),
-                  decoration: const InputDecoration(hintText: "Команда (help, info, save)..."),
+                  decoration: const InputDecoration(
+                      hintText: "Команда (help, info, save)..."),
                   onSubmitted: (_) => _send(),
                 ),
               ),
@@ -4588,7 +4714,8 @@ class _TerminalTabState extends State<TerminalTab> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.blueAccent,
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                 ),
                 onPressed: _send,
                 child: const Text(
@@ -4598,7 +4725,8 @@ class _TerminalTabState extends State<TerminalTab> {
               ),
               const SizedBox(width: 6),
               IconButton(
-                icon: const Icon(Icons.delete_outline, color: Colors.white70, size: 26),
+                icon: const Icon(Icons.delete_outline,
+                    color: Colors.white70, size: 26),
                 onPressed: () {
                   SerialService.clearLog();
                   if (mounted) setState(() => _displayLog = "");
