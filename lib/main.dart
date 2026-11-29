@@ -502,8 +502,8 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
                 child: Text(
                   "Изображение не найдено\n($imgTag.jpg)",
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontSize: 15, color: Colors.amberAccent),
+                  style:
+                      const TextStyle(fontSize: 15, color: Colors.amberAccent),
                 ),
               ),
             ),
@@ -1230,7 +1230,7 @@ class _ProfilesTabState extends State<ProfilesTab> {
 }
 
 // ==========================================
-// МОДЕЛЬ И ПАНЕЛЬ ПОЛНОЙ ДИАГНОСТИКИ DFU
+// МОДЕЛЬ И ПАНЕЛЬ ПРОВЕРКИ ПОРТОВ И ЛОГА DFU
 // ==========================================
 enum DfuDiagStatus { idle, running, success, error }
 
@@ -1266,12 +1266,8 @@ class DfuDiagnosticsPanel extends StatelessWidget {
   final String? failureDetails;
   final double progress;
   final List<DfuDiagEntry> entries;
-  final List<String> usbDeviceSummary;
-  final List<String> portConflictWarnings;
-  final String serialStateSummary;
   final bool isScanningUsb;
-  final VoidCallback onScanUsb;
-  final VoidCallback onForceReleaseSerial;
+  final VoidCallback onCheckPorts;
   final VoidCallback onClearLog;
 
   const DfuDiagnosticsPanel({
@@ -1282,12 +1278,8 @@ class DfuDiagnosticsPanel extends StatelessWidget {
     required this.failureDetails,
     required this.progress,
     required this.entries,
-    required this.usbDeviceSummary,
-    required this.portConflictWarnings,
-    required this.serialStateSummary,
     required this.isScanningUsb,
-    required this.onScanUsb,
-    required this.onForceReleaseSerial,
+    required this.onCheckPorts,
     required this.onClearLog,
   });
 
@@ -1302,44 +1294,6 @@ class DfuDiagnosticsPanel extends StatelessWidget {
       case DfuDiagStatus.idle:
         return Colors.amberAccent;
     }
-  }
-
-  String get _statusBadgeText {
-    switch (status) {
-      case DfuDiagStatus.running:
-        return "В ПРОЦЕССЕ";
-      case DfuDiagStatus.success:
-        return "УСПЕШНО";
-      case DfuDiagStatus.error:
-        return "СБОЙ DFU";
-      case DfuDiagStatus.idle:
-        return "ОЖИДАНИЕ";
-    }
-  }
-
-  String _explainFailure(String? err) {
-    if (err == null || err.isEmpty) return "";
-    final lower = err.toLowerCase();
-    if (lower.contains("таймаут ожидания готовности")) {
-      return "Причина: STM32F401 долго удерживал состояние DNBUSY при стирании сектора Flash или записи блока.\n"
-          "Проверьте питание 5V/3.3V на плате, контакт OTG и статус стирания Flash.";
-    }
-    if (lower.contains("getstatus")) {
-      return "Причина: сбой DFU_GETSTATUS при обращении к контроллеру.\n"
-          "Проверьте, что плата в ROM DFU (BOOT0=1 при подаче питания), CDC закрыт и OTG-кабель надёжен.";
-    }
-    if (lower.contains("dnload")) {
-      return "Причина: ошибка передачи блока прошивки (DFU_DNLOAD) или записи страницы Flash.";
-    }
-    if (lower.contains("detach") ||
-        lower.contains("claim") ||
-        lower.contains("interface")) {
-      return "Причина: не удалось захватить USB DFU интерфейс Android (проверьте разрешение USB Host и освобождение CDC-порта).";
-    }
-    if (lower.contains("not found") || lower.contains("не найден")) {
-      return "Причина: STM32 в режиме DFU (VID 0x0483, PID 0xDF11) не обнаружен на шине USB.";
-    }
-    return "Проверьте подключение OTG, режим BOOT0, освобождение CDC-порта и полный лог ниже.";
   }
 
   @override
@@ -1363,98 +1317,40 @@ class DfuDiagnosticsPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Expanded(
-                  child: Text(
-                    "Полная диагностика DFU и портов",
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: isScanningUsb ? null : onCheckPorts,
+                    icon: const Icon(Icons.usb_rounded, size: 18),
+                    label: Text(
+                      isScanningUsb ? "Проверка портов..." : "Проверить порты",
+                      style: const TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.bold),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.blueAccent,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
                   ),
                 ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: _withAlpha(_accentColor, 0.18),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: _withAlpha(_accentColor, 0.5)),
-                  ),
-                  child: Text(
-                    _statusBadgeText,
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: _accentColor,
-                    ),
-                  ),
+                const SizedBox(width: 8),
+                IconButton(
+                  onPressed: entries.isEmpty ? null : onClearLog,
+                  icon: const Icon(Icons.delete_outline_rounded,
+                      color: Colors.white70),
+                  tooltip: "Очистить лог",
                 ),
               ],
             ),
             const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1A1A1E),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.white10),
-              ),
-              child: Text(
-                "Состояние SerialService: $serialStateSummary",
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 12,
-                  color: Colors.white70,
-                ),
-              ),
-            ),
-            if (portConflictWarnings.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: _withAlpha(Colors.orangeAccent, 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                  border:
-                      Border.all(color: _withAlpha(Colors.orangeAccent, 0.45)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      "Проверка портов и шины (возможные помехи):",
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.orangeAccent,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    ...portConflictWarnings.map(
-                      (w) => Text(
-                        "• $w",
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.white,
-                          height: 1.35,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            const SizedBox(height: 10),
             Row(
               children: [
                 const Text(
-                  "Текущий этап: ",
+                  "Этап: ",
                   style: TextStyle(fontSize: 14, color: Colors.white60),
                 ),
                 Expanded(
@@ -1488,169 +1384,20 @@ class DfuDiagnosticsPanel extends StatelessWidget {
               borderRadius: BorderRadius.circular(4),
             ),
             if (status == DfuDiagStatus.error && failureDetails != null) ...[
-              const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: _withAlpha(Colors.redAccent, 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                  border:
-                      Border.all(color: _withAlpha(Colors.redAccent, 0.45)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      "Место сбоя: ${failureStage ?? currentStage}",
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.redAccent,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      failureDetails!,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 13,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _explainFailure(failureDetails),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: Colors.white70,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: isScanningUsb ? null : onScanUsb,
-                    icon: const Icon(Icons.usb_rounded, size: 18),
-                    label: Text(
-                      isScanningUsb ? "Поиск USB..." : "Проверить порты / DFU",
-                      style: const TextStyle(
-                          fontSize: 13, fontWeight: FontWeight.bold),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.amberAccent,
-                      side: const BorderSide(color: Colors.white24),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                OutlinedButton(
-                  onPressed: onForceReleaseSerial,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.cyanAccent,
-                    side: const BorderSide(color: Colors.white24),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  child: const Text(
-                    "Сброс CDC",
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton.icon(
-                  onPressed: entries.isEmpty
-                      ? null
-                      : () {
-                          Clipboard.setData(ClipboardData(text: fullLogText));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text("Лог диагностики DFU скопирован"),
-                              duration: Duration(seconds: 2),
-                            ),
-                          );
-                        },
-                  icon: const Icon(Icons.copy_rounded,
-                      size: 18, color: Colors.white70),
-                  label: const Text("Копировать лог",
-                      style: TextStyle(color: Colors.white70, fontSize: 13)),
-                ),
-                TextButton.icon(
-                  onPressed: entries.isEmpty ? null : onClearLog,
-                  icon: const Icon(Icons.delete_outline_rounded,
-                      size: 18, color: Colors.white70),
-                  label: const Text("Очистить",
-                      style: TextStyle(color: Colors.white70, fontSize: 13)),
-                ),
-              ],
-            ),
-            if (usbDeviceSummary.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1C1C20),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white10),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      "Обнаруженные DFU / CDC устройства:",
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.amberAccent,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    ...usbDeviceSummary.map(
-                      (line) => Text(
-                        line,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                          color: Colors.white70,
-                          height: 1.35,
-                        ),
-                      ),
-                    ),
-                  ],
+              const SizedBox(height: 10),
+              Text(
+                "Сбой (${failureStage ?? currentStage}): $failureDetails",
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  color: Colors.redAccent,
                 ),
               ),
             ],
             const SizedBox(height: 10),
-            const Text(
-              "Журнал шагов DFU (таймштампы и статусы):",
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: Colors.white70,
-              ),
-            ),
-            const SizedBox(height: 6),
             Container(
               width: double.infinity,
-              constraints: const BoxConstraints(minHeight: 110, maxHeight: 220),
+              constraints: const BoxConstraints(minHeight: 120, maxHeight: 240),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
                 color: Colors.black,
@@ -1659,7 +1406,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
               ),
               child: entries.isEmpty
                   ? const Text(
-                      "Журнал пуст. Нажмите «Проверить порты / DFU» или запустите прошивку STM32F401.",
+                      "Нажмите «Проверить порты», чтобы вывести в лог всё, что найдено на портах.",
                       style: TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 12,
@@ -1780,13 +1527,11 @@ class _SettingsTabState extends State<SettingsTab> {
   double _calCurrAmpsArg = 0.0;
 
   DfuDiagStatus _dfuStatus = DfuDiagStatus.idle;
-  String _dfuStage = "Готов к прошивке";
+  String _dfuStage = "Готов";
   String? _dfuFailureStage;
   String? _dfuFailureDetails;
   double _dfuProgress = 0.0;
   final List<DfuDiagEntry> _dfuEntries = [];
-  List<String> _dfuUsbSummary = [];
-  List<String> _portConflictWarnings = [];
   bool _isScanningDfuUsb = false;
   bool _isDfuRunning = false;
 
@@ -1806,47 +1551,21 @@ class _SettingsTabState extends State<SettingsTab> {
     super.dispose();
   }
 
-  String _getSerialStateSummary() {
-    final active = SerialService.activeDevice;
-    final activeInfo = active != null
-        ? "${active['productName'] ?? active['deviceName'] ?? 'CDC'} (id=${active['deviceId']}, vid=${active['vendorId']}, pid=${active['productId']})"
-        : "нет";
-    return "connected=${SerialService.isConnected}, busy=${SerialService.isBusy}, dev=$activeInfo";
-  }
-
-  String _inferDfuStage(String msg) {
-    final lower = msg.toLowerCase();
-    if (lower.contains("serial") ||
-        lower.contains("cdc") ||
-        lower.contains("закрытие") ||
-        lower.contains("порт")) {
-      return "PORT_CHECK";
-    }
-    if (lower.contains("поиск") ||
-        lower.contains("find") ||
-        lower.contains("device")) {
-      return "USB_DISCOVERY";
-    }
-    if (lower.contains("getstatus")) return "DFU_GETSTATUS";
-    if (lower.contains("clrstatus")) return "DFU_CLRSTATUS";
-    if (lower.contains("abort")) return "DFU_ABORT";
-    if (lower.contains("erase") || lower.contains("стиран")) return "DFU_ERASE";
-    if (lower.contains("dnload") ||
-        lower.contains("запис") ||
-        lower.contains("блок")) {
-      return "DFU_DNLOAD";
-    }
-    if (lower.contains("manifest") ||
-        lower.contains("перезагруз") ||
-        lower.contains("reset")) {
-      return "DFU_MANIFEST";
-    }
-    if (lower.contains("успеш") ||
-        lower.contains("done") ||
-        lower.contains("complete")) {
-      return "COMPLETE";
-    }
-    return "DFU_TRANSFER";
+  String _formatDeviceMap(String kind, Map<String, dynamic> dev) {
+    final vid = (dev['vendorId'] as num?)?.toInt();
+    final pid = (dev['productId'] as num?)?.toInt();
+    final vidHex = vid != null
+        ? "0x${vid.toRadixString(16).padLeft(4, '0').toUpperCase()}"
+        : "----";
+    final pidHex = pid != null
+        ? "0x${pid.toRadixString(16).padLeft(4, '0').toUpperCase()}"
+        : "----";
+    final name = (dev['productName'] as String?) ??
+        (dev['deviceName'] as String?) ??
+        kind;
+    final devName = dev['deviceName'] ?? "-";
+    final perm = dev['hasPermission'] == true ? "perm=YES" : "perm=NO";
+    return "$kind: $name (port=$devName, id=${dev['deviceId']}, VID=$vidHex, PID=$pidHex, $perm)";
   }
 
   void _recordDfuLog(
@@ -1862,7 +1581,7 @@ class _SettingsTabState extends State<SettingsTab> {
       progress: progress,
       isError: isError,
     );
-    SerialService.appendLog(">> [DFU][$stage] $message\n");
+    SerialService.appendLog(">> [PORTS/DFU][$stage] $message\n");
     if (!mounted) return;
     setState(() {
       _dfuStage = stage;
@@ -1876,114 +1595,42 @@ class _SettingsTabState extends State<SettingsTab> {
     });
   }
 
-  Future<(List<String>, List<String>)> _inspectBusAndConflicts() async {
-    final warnings = <String>[];
-    final summary = <String>[];
-
-    if (SerialService.isConnected || SerialService.activeDevice != null) {
-      warnings.add(
-        "CDC всё ещё активен (${_getSerialStateSummary()}).",
-      );
-    }
-    if (SerialService.isBusy) {
-      warnings.add("SerialService занят (isBusy=true) — нажмите «Сброс CDC».");
-    }
-
-    Map<String, dynamic>? cdcDev;
-    try {
-      cdcDev = await SerialService.findCdcDevice();
-    } catch (_) {}
-
-    if (cdcDev != null) {
-      final vid = (cdcDev['vendorId'] as num?)?.toInt();
-      final pid = (cdcDev['productId'] as num?)?.toInt();
-      final vidHex =
-          vid != null ? "0x${vid.toRadixString(16).padLeft(4, '0').toUpperCase()}" : "----";
-      final pidHex =
-          pid != null ? "0x${pid.toRadixString(16).padLeft(4, '0').toUpperCase()}" : "----";
-      final name = (cdcDev['productName'] as String?) ??
-          (cdcDev['deviceName'] as String?) ??
-          "STM32 CDC";
-      summary.add(
-          "• $name (id=${cdcDev['deviceId']}) | VID:$vidHex PID:$pidHex [CDC/Serial — НЕ DFU]");
-      warnings.add("Найдено устройство CDC ($name) — переведите в DFU или закройте CDC.");
-    }
-
-    Map<String, dynamic>? dfuDev;
-    try {
-      dfuDev = await DfuService.findDfuDevice();
-    } catch (_) {}
-
-    if (dfuDev != null) {
-      final vid = (dfuDev['vendorId'] as num?)?.toInt();
-      final pid = (dfuDev['productId'] as num?)?.toInt();
-      final vidHex =
-          vid != null ? "0x${vid.toRadixString(16).padLeft(4, '0').toUpperCase()}" : "----";
-      final pidHex =
-          pid != null ? "0x${pid.toRadixString(16).padLeft(4, '0').toUpperCase()}" : "----";
-      final name = (dfuDev['productName'] as String?) ??
-          (dfuDev['deviceName'] as String?) ??
-          "STM32 DFU";
-      summary.add(
-          "• $name (id=${dfuDev['deviceId']}) | VID:$vidHex PID:$pidHex [STM32 ROM DFU — OK]");
-    } else {
-      warnings.add(
-          "Устройство STM32 ROM DFU (VID 0x0483, PID 0xDF11) не найдено.");
-    }
-
-    if (summary.isEmpty) {
-      summary.add("• DFU и CDC устройства не найдены");
-    }
-
-    return (summary, warnings);
-  }
-
-  Future<void> _scanDfuDevicesManually() async {
+  Future<void> _checkPorts() async {
     if (_isScanningDfuUsb) return;
     setState(() => _isScanningDfuUsb = true);
     try {
-      final (summary, warnings) = await _inspectBusAndConflicts();
-      if (!mounted) return;
-      setState(() {
-        _dfuUsbSummary = summary;
-        _portConflictWarnings = warnings;
-      });
       _recordDfuLog(
-        "PORT_CHECK",
-        "Найдено записей: ${summary.length}, предупреждений: ${warnings.length}. ${warnings.isEmpty ? 'Конфликтов нет' : warnings.join(' ; ')}",
+        "PORTS",
+        "CDC state: connected=${SerialService.isConnected}, busy=${SerialService.isBusy}, active=${SerialService.activeDevice != null ? _formatDeviceMap("ACTIVE", SerialService.activeDevice!) : "none"}",
         _dfuProgress,
       );
-    } catch (e) {
-      _recordDfuLog(
-          "PORT_CHECK", "Ошибка проверки портов/DFU: $e", _dfuProgress,
-          isError: true);
+
+      try {
+        final cdc = await SerialService.findCdcDevice();
+        if (cdc != null) {
+          _recordDfuLog("PORTS", _formatDeviceMap("CDC", cdc), _dfuProgress);
+        } else {
+          _recordDfuLog("PORTS", "CDC порт: не найден", _dfuProgress);
+        }
+      } catch (e) {
+        _recordDfuLog("PORTS", "CDC опрос ошибка: $e", _dfuProgress,
+            isError: true);
+      }
+
+      try {
+        final dfu = await DfuService.findDfuDevice();
+        if (dfu != null) {
+          _recordDfuLog("PORTS", _formatDeviceMap("DFU", dfu), _dfuProgress);
+        } else {
+          _recordDfuLog("PORTS", "DFU порт: не найден", _dfuProgress);
+        }
+      } catch (e) {
+        _recordDfuLog("PORTS", "DFU опрос ошибка: $e", _dfuProgress,
+            isError: true);
+      }
     } finally {
       if (mounted) setState(() => _isScanningDfuUsb = false);
     }
-  }
-
-  Future<void> _forceReleaseSerial() async {
-    _recordDfuLog("PORT_CHECK",
-        "Остановка мониторинга и освобождение CDC...", _dfuProgress);
-    try {
-      if (SerialService.isConnected) {
-        await SerialService.sendCommand("stop")
-            .timeout(const Duration(milliseconds: 500));
-      }
-    } catch (_) {}
-
-    try {
-      await SerialService.disconnect().timeout(const Duration(seconds: 2));
-      _recordDfuLog("PORT_CHECK",
-          "CDC освобождён (${_getSerialStateSummary()})", _dfuProgress);
-    } catch (e) {
-      _recordDfuLog("PORT_CHECK",
-          "Таймаут/ошибка при освобождении CDC: $e", _dfuProgress,
-          isError: true);
-    }
-    await Future.delayed(const Duration(milliseconds: 250));
-    await _scanDfuDevicesManually();
-    if (mounted) setState(() {});
   }
 
   Future<void> _runDfuWithFullDiagnostics(
@@ -2000,58 +1647,17 @@ class _SettingsTabState extends State<SettingsTab> {
         _dfuFailureDetails = null;
         _dfuProgress = 0.0;
         _dfuEntries.clear();
-        _portConflictWarnings = [];
       });
     }
 
-    _recordDfuLog(
-        "INIT", "Запуск прошивки assets/fc401.bin @ 0x08000000", 0.01);
+    _recordDfuLog("INIT", "Запуск прошивки assets/fc401.bin", 0.01);
 
     try {
-      _recordDfuLog("PORT_CHECK",
-          "Состояние до отключения: ${_getSerialStateSummary()}", 0.02);
-      if (SerialService.isConnected || SerialService.activeDevice != null) {
-        const msg = "Остановка потока и закрытие CDC перед DFU...";
-        onProgress(msg, 0.02);
-        _recordDfuLog("PORT_CHECK", msg, 0.02);
-        try {
-          if (SerialService.isConnected) {
-            await SerialService.sendCommand("stop")
-                .timeout(const Duration(milliseconds: 500));
-          }
-        } catch (_) {}
-        try {
-          await SerialService.disconnect().timeout(const Duration(seconds: 3));
-        } catch (e) {
-          _recordDfuLog(
-              "PORT_CHECK", "Предупреждение при disconnect(): $e", 0.03);
-        }
-        await Future.delayed(const Duration(milliseconds: 350));
-      }
-      _recordDfuLog("PORT_CHECK",
-          "Состояние после отключения: ${_getSerialStateSummary()}", 0.04);
-
-      final (summary, warnings) = await _inspectBusAndConflicts();
-      if (mounted) {
-        setState(() {
-          _dfuUsbSummary = summary;
-          _portConflictWarnings = warnings;
-        });
-      }
-      _recordDfuLog("USB_DISCOVERY", summary.join(" | "), 0.06);
-      if (warnings.isNotEmpty) {
-        _recordDfuLog(
-            "PORT_CHECK", "Предупреждения: ${warnings.join(' ; ')}", 0.07);
-      }
-
-      await Future.delayed(const Duration(milliseconds: 250));
-
       await DfuService.flashF401(
         assetPath: 'assets/fc401.bin',
         startAddress: 0x08000000,
         onProgress: (statusMsg, progress) {
-          final stage = _inferDfuStage(statusMsg);
-          _recordDfuLog(stage, statusMsg, progress);
+          _recordDfuLog("DFU", statusMsg, progress);
           onProgress(statusMsg, progress);
         },
       );
@@ -2063,18 +1669,10 @@ class _SettingsTabState extends State<SettingsTab> {
           _dfuProgress = 1.0;
         });
       }
-      _recordDfuLog("COMPLETE", "Прошивка STM32F401 успешно завершена!", 1.0);
+      _recordDfuLog("COMPLETE", "Прошивка STM32F401 завершена!", 1.0);
     } catch (e) {
       final errStr = e.toString();
-      if (_dfuStatus != DfuDiagStatus.error) {
-        final failStage = _inferDfuStage(errStr);
-        _recordDfuLog(
-          failStage,
-          "Исключение на этапе $failStage: $errStr",
-          _dfuProgress,
-          isError: true,
-        );
-      }
+      _recordDfuLog("DFU_ERR", errStr, _dfuProgress, isError: true);
       rethrow;
     } finally {
       _isDfuRunning = false;
@@ -3748,17 +3346,13 @@ class _SettingsTabState extends State<SettingsTab> {
               failureDetails: _dfuFailureDetails,
               progress: _dfuProgress,
               entries: _dfuEntries,
-              usbDeviceSummary: _dfuUsbSummary,
-              portConflictWarnings: _portConflictWarnings,
-              serialStateSummary: _getSerialStateSummary(),
               isScanningUsb: _isScanningDfuUsb,
-              onScanUsb: _scanDfuDevicesManually,
-              onForceReleaseSerial: _forceReleaseSerial,
+              onCheckPorts: _checkPorts,
               onClearLog: () {
                 setState(() {
                   _dfuEntries.clear();
                   _dfuStatus = DfuDiagStatus.idle;
-                  _dfuStage = "Готов к прошивке";
+                  _dfuStage = "Готов";
                   _dfuFailureStage = null;
                   _dfuFailureDetails = null;
                   _dfuProgress = 0.0;
