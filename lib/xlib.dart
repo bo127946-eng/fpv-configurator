@@ -1,13 +1,9 @@
-// xlib.dart
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-// ==========================================
-// СЕРВИС СВЯЗИ CDC (ЧЕРЕЗ CdcManager)
-// ==========================================
 class SerialService {
   static const MethodChannel _methodChannel = MethodChannel('xfire/cdc');
   static const EventChannel _rxChannel = EventChannel('xfire/cdc_rx');
@@ -292,9 +288,6 @@ class SerialService {
   }
 }
 
-// ==========================================
-// СЕРВИС ПРОШИВКИ ПО DFU (ЧЕРЕЗ DfuManager)
-// ==========================================
 class DfuService {
   static const MethodChannel _channel = MethodChannel('xfire/dfu');
   static final StreamController<DfuProgressEvent> _progressController =
@@ -470,9 +463,6 @@ class DocSection {
   DocSection({required this.title, required this.content});
 }
 
-// ==========================================
-// КАСТОМНЫЙ ТРЕК СЛАЙДЕРА С ЧЕРНОЙ ПОЛОСКОЙ
-// ==========================================
 class XFireSliderTrackShape extends RectangularSliderTrackShape {
   @override
   void paint(
@@ -527,9 +517,6 @@ class XFireSliderTrackShape extends RectangularSliderTrackShape {
   }
 }
 
-// ==========================================
-// УНИВЕРСАЛЬНЫЕ КОМПОНЕНТЫ СТИЛЯ
-// ==========================================
 class XFireCard extends StatelessWidget {
   final Widget child;
   const XFireCard({super.key, required this.child});
@@ -1517,9 +1504,6 @@ class XFireSegmentedCard extends StatelessWidget {
   }
 }
 
-// ==========================================
-// ПИД ВИДЖЕТ
-// ==========================================
 class PidAxisCardWidget extends StatefulWidget {
   final String axisName;
   final String kpCmd, kiCmd, kdCmd;
@@ -1760,9 +1744,6 @@ class _PidAxisCardWidgetState extends State<PidAxisCardWidget> {
   }
 }
 
-// ==========================================
-// УНИВЕРСАЛЬНЫЙ КАЛЬКУЛЯТОР ЛИНКА
-// ==========================================
 class RtxLinkCalculatorCard extends StatelessWidget {
   final String title;
   final Color themeColor;
@@ -1901,9 +1882,6 @@ class RtxLinkCalculatorCard extends StatelessWidget {
   }
 }
 
-// ==========================================
-// БЛОКИ ГЕОМЕТРИИ АНТЕНН
-// ==========================================
 class DipoleAntennaBlock extends StatelessWidget {
   final bool hasProtectiveSleeve;
   final double sleeveThicknessMm, dipoleTubeDiameterMm, dipoleTopWireSqMm;
@@ -2173,9 +2151,6 @@ class KharchenkoAntennaBlock extends StatelessWidget {
   }
 }
 
-// ==========================================
-// ХУДОЖНИКИ HUD И АВИАГОРИЗОНТ
-// ==========================================
 class DipoleSchematicPainter extends CustomPainter {
   final bool hasSleeve;
   DipoleSchematicPainter({required this.hasSleeve});
