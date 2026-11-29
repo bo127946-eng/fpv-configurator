@@ -6,6 +6,15 @@ import 'package:flutter/services.dart';
 
 typedef DeviceMap = Map<String, dynamic>;
 
+double _asDouble(dynamic val, {double fallback = 0.0}) {
+  if (val is double) return val.isFinite ? val : fallback;
+  if (val is num) {
+    final d = val.toDouble();
+    return d.isFinite ? d : fallback;
+  }
+  return fallback;
+}
+
 class SerialService {
   static const MethodChannel _methodChannel = MethodChannel('xfire/cdc');
   static const EventChannel _rxChannel = EventChannel('xfire/cdc_rx');
@@ -68,20 +77,30 @@ class SerialService {
   }
 
   static Future<DeviceMap?> findCdcDevice() async {
-    final dynamic res = await _methodChannel
-        .invokeMethod('findCdcDevice')
-        .timeout(const Duration(seconds: 5));
-    if (res is Map) {
-      return DeviceMap.from(res);
+    try {
+      final dynamic res = await _methodChannel
+          .invokeMethod('findCdcDevice')
+          .timeout(const Duration(seconds: 5));
+      if (res is Map) {
+        return DeviceMap.from(res);
+      }
+      return null;
+    } catch (e) {
+      appendLog(">> findCdcDevice error: $e\n");
+      return null;
     }
-    return null;
   }
 
   static Future<bool> requestCdcPermission() async {
-    final dynamic granted = await _methodChannel
-        .invokeMethod('requestCdcPermission')
-        .timeout(const Duration(seconds: 35));
-    return granted == true;
+    try {
+      final dynamic granted = await _methodChannel
+          .invokeMethod('requestCdcPermission')
+          .timeout(const Duration(seconds: 35));
+      return granted == true;
+    } catch (e) {
+      appendLog(">> requestCdcPermission error: $e\n");
+      return false;
+    }
   }
 
   static Future<bool> connectCdc({bool dtr = true}) {
@@ -155,7 +174,9 @@ class SerialService {
       },
       onError: (Object error) {
         appendLog(">> CDC RX ERROR: $error\n");
-        unawaited(forceReleaseForDfu());
+        if (isConnected) {
+          unawaited(forceReleaseForDfu());
+        }
       },
       onDone: () {
         if (isConnected) {
@@ -328,21 +349,31 @@ class DfuService {
 
   static Future<DeviceMap?> findDfuDevice() async {
     _ensureInitialized();
-    final dynamic res = await _channel
-        .invokeMethod('findDfuDevice')
-        .timeout(const Duration(seconds: 5));
-    if (res is Map) {
-      return DeviceMap.from(res);
+    try {
+      final dynamic res = await _channel
+          .invokeMethod('findDfuDevice')
+          .timeout(const Duration(seconds: 5));
+      if (res is Map) {
+        return DeviceMap.from(res);
+      }
+      return null;
+    } catch (e) {
+      SerialService.appendLog(">> findDfuDevice error: $e\n");
+      return null;
     }
-    return null;
   }
 
   static Future<bool> requestPermission() async {
     _ensureInitialized();
-    final dynamic granted = await _channel
-        .invokeMethod('requestDfuPermission')
-        .timeout(const Duration(seconds: 35));
-    return granted == true;
+    try {
+      final dynamic granted = await _channel
+          .invokeMethod('requestDfuPermission')
+          .timeout(const Duration(seconds: 35));
+      return granted == true;
+    } catch (e) {
+      SerialService.appendLog(">> requestDfuPermission error: $e\n");
+      return false;
+    }
   }
 
   static Future<void> flashF401({
@@ -1916,6 +1947,9 @@ class DipoleAntennaBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final topArmMm = _asDouble(antResults['dipoleArmTopMm']);
+    final botArmMm = _asDouble(antResults['dipoleArmBotMm']);
+
     return XFireExpansionCard(
       title: "Дипольная антенна\n(Расчет и геометрия)",
       subtitle: "Расчет плеч штыревого диполя\nи диэлектрической усадки",
@@ -1963,14 +1997,14 @@ class DipoleAntennaBlock extends StatelessWidget {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        "Верхнее плечо: ${(antResults['dipoleArmTopMm'] as double).toStringAsFixed(1)} мм",
+                        "Верхнее плечо: ${topArmMm.toStringAsFixed(1)} мм",
                         style: const TextStyle(
                             fontSize: 15, color: Colors.white70),
                         softWrap: true,
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        "Нижнее плечо: ${(antResults['dipoleArmBotMm'] as double).toStringAsFixed(1)} мм",
+                        "Нижнее плечо: ${botArmMm.toStringAsFixed(1)} мм",
                         style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.bold,
@@ -2064,6 +2098,8 @@ class KharchenkoAntennaBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final sideMm = _asDouble(antResults['kharchenkoSideMm']);
+
     return XFireExpansionCard(
       title: "Антенна Харченко\n(Расчет и геометрия)",
       subtitle: "Расчет стороны ромба\nи геометрии биквадрата",
@@ -2116,7 +2152,7 @@ class KharchenkoAntennaBlock extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        "Сторона: ${(antResults['kharchenkoSideMm'] as double).toStringAsFixed(1)} мм",
+                        "Сторона: ${sideMm.toStringAsFixed(1)} мм",
                         style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.bold,
