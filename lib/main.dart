@@ -1,9 +1,7 @@
-// main.dart
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:usb_serial/usb_serial.dart';
 
 import 'xlib.dart';
 
@@ -231,7 +229,7 @@ class MainContainer extends StatefulWidget {
 class _MainContainerState extends State<MainContainer> {
   int _currentIndex = 0;
   late StreamSubscription<String> _logSub;
-  StreamSubscription<UsbEvent>? _usbEventSub;
+  Timer? _presenceTimer;
 
   final List<Widget> _tabs = [
     const InfoConnectionTab(),
@@ -258,35 +256,37 @@ class _MainContainerState extends State<MainContainer> {
       if (mounted) setState(() {});
     });
 
-    _usbEventSub = UsbSerial.usbEventStream?.listen((UsbEvent event) async {
-      if (event.event == UsbEvent.ACTION_USB_DETACHED &&
-          SerialService.isConnected) {
-        final detachedId = event.device?.deviceId;
+    // Периодическая проверка наличия HID-устройства на шине USB OTG
+    _presenceTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (!SerialService.isConnected || SerialService.isBusy) return;
+      try {
+        final devs = await SerialService.listHidDevices();
         final activeId = SerialService.activeDevice?.deviceId;
-        if (detachedId == null || activeId == null || detachedId == activeId) {
+        final stillPresent = devs.any((d) => activeId == null || d.deviceId == activeId);
+        if (!stillPresent && SerialService.isConnected) {
           await SerialService.disconnect();
           if (mounted) setState(() {});
         }
-      }
+      } catch (_) {}
     });
   }
 
   @override
   void dispose() {
+    _presenceTimer?.cancel();
     _logSub.cancel();
-    _usbEventSub?.cancel();
     super.dispose();
   }
 
-  Future<UsbDevice?> _pickUsbDevice(List<UsbDevice> devices) async {
+  Future<HidDeviceInfo?> _pickHidDevice(List<HidDeviceInfo> devices) async {
     if (devices.length == 1) return devices.first;
-    return showDialog<UsbDevice>(
+    return showDialog<HidDeviceInfo>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1C1C1E),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text(
-          "Выберите USB устройство",
+          "Выберите USB HID устройство",
           style: TextStyle(
             color: Colors.amberAccent,
             fontSize: 19,
@@ -301,10 +301,9 @@ class _MainContainerState extends State<MainContainer> {
             separatorBuilder: (_, __) => const Divider(color: Colors.white12),
             itemBuilder: (_, index) {
               final d = devices[index];
-              final label =
-                  (d.productName != null && d.productName!.trim().isNotEmpty)
-                      ? "${d.productName} (${d.deviceName})"
-                      : d.deviceName;
+              final label = d.productName.trim().isNotEmpty
+                  ? "${d.productName} (${d.deviceName})"
+                  : d.deviceName;
               return ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.usb, color: Colors.blueAccent),
@@ -313,7 +312,7 @@ class _MainContainerState extends State<MainContainer> {
                   style: const TextStyle(color: Colors.white, fontSize: 15),
                 ),
                 subtitle: Text(
-                  "VID: ${d.vid ?? '-'}  PID: ${d.pid ?? '-'}",
+                  "VID: ${d.vidHex}  PID: ${d.pidHex}  (${d.packetSize}B HID)",
                   style: const TextStyle(
                     color: Colors.white54,
                     fontSize: 13,
@@ -335,7 +334,7 @@ class _MainContainerState extends State<MainContainer> {
     );
   }
 
-  Future<void> _toggleUsbConnectionFromDropdown() async {
+  Future<void> _toggleHidConnectionFromDropdown() async {
     if (SerialService.isBusy) return;
 
     if (SerialService.isConnected) {
@@ -345,14 +344,14 @@ class _MainContainerState extends State<MainContainer> {
     }
 
     try {
-      final List<UsbDevice> devices = await UsbSerial.listDevices();
+      final List<HidDeviceInfo> devices = await SerialService.listHidDevices();
       if (devices.isEmpty) {
-        SerialService.appendLog(">> ERROR: No USB devices found\n");
+        SerialService.appendLog(">> ERROR: No USB HID devices (XFire 0x1209:0xAF11) found\n");
         if (mounted) {
           showAppDialog(
             context,
             "Ошибка соединения",
-            "USB устройства не найдены!\nПодключите плату по USB OTG.",
+            "USB HID устройство XFire не найдено!\nПодключите плату по USB OTG.",
             isError: true,
           );
         }
@@ -360,12 +359,11 @@ class _MainContainerState extends State<MainContainer> {
       }
 
       if (!mounted) return;
-      final UsbDevice? chosen = await _pickUsbDevice(devices);
+      final HidDeviceInfo? chosen = await _pickHidDevice(devices);
       if (chosen == null) return;
 
       final bool connected = await SerialService.connectDevice(
         chosen,
-        baudRate: 115200,
         autoDisconnectIfSame: false,
       );
 
@@ -373,17 +371,17 @@ class _MainContainerState extends State<MainContainer> {
         showAppDialog(
           context,
           "Ошибка соединения",
-          "Сбой подключения к serial device:\n${SerialService.lastResponse}",
+          "Сбой подключения к USB HID:\n${SerialService.lastResponse}",
           isError: true,
         );
       }
     } catch (e) {
-      SerialService.appendLog(">> ERROR: USB Exception: $e\n");
+      SerialService.appendLog(">> ERROR: USB HID Exception: $e\n");
       if (mounted) {
         showAppDialog(
           context,
           "Ошибка соединения",
-          "Сбой подключения USB Serial:\n$e",
+          "Сбой подключения USB HID:\n$e",
           isError: true,
         );
       }
@@ -439,8 +437,8 @@ class _MainContainerState extends State<MainContainer> {
                         Expanded(
                           child: Text(
                             SerialService.isBusy
-                                ? "Подключение\nUSB Serial..."
-                                : "Соединение\nUSB Serial",
+                                ? "Подключение\nUSB HID..."
+                                : "Соединение\nUSB HID",
                             style: const TextStyle(
                               color: Colors.amberAccent,
                               fontSize: 16,
@@ -467,7 +465,7 @@ class _MainContainerState extends State<MainContainer> {
                   if (val < _tabs.length) {
                     setState(() => _currentIndex = val);
                   } else {
-                    unawaited(_toggleUsbConnectionFromDropdown());
+                    unawaited(_toggleHidConnectionFromDropdown());
                   }
                 },
               ),
@@ -641,7 +639,7 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: const Text(
-                        'v.3.22 (CLI)',
+                        'v.3.22 (HID)',
                         style: TextStyle(
                           color: Colors.blueAccent,
                           fontSize: 15,
@@ -653,7 +651,7 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
                 ),
                 const SizedBox(height: 10),
                 const Text(
-                  'Аппаратно-программная экосистема\nдля управления дронами.\nМоторы: 2312, Пропы: 9450, 4S, LoRa RTX.',
+                  'Аппаратно-программная экосистема\nдля управления дронами (USB HID 64B).\nМоторы: 2312, Пропы: 9450, 4S, LoRa RTX.',
                   style: TextStyle(fontSize: 17, color: Colors.white70, height: 1.45),
                   softWrap: true,
                 ),
@@ -1280,7 +1278,7 @@ class _ProfilesTabState extends State<ProfilesTab> {
 }
 
 // ==========================================
-// МОДЕЛЬ И ПАНЕЛЬ ПОЛНОЙ ДИАГНОСТИКИ DFU
+// МОДЕЛЬ И ПАНЕЛЬ ПОЛНОЙ ДИАГНОСТИКИ DFU + HID
 // ==========================================
 enum DfuDiagStatus { idle, running, success, error }
 
@@ -1318,10 +1316,10 @@ class DfuDiagnosticsPanel extends StatelessWidget {
   final List<DfuDiagEntry> entries;
   final List<String> usbDeviceSummary;
   final List<String> portConflictWarnings;
-  final String serialStateSummary;
+  final String hidStateSummary;
   final bool isScanningUsb;
   final VoidCallback onScanUsb;
-  final VoidCallback onForceReleaseSerial;
+  final VoidCallback onForceReleaseHid;
   final VoidCallback onClearLog;
 
   const DfuDiagnosticsPanel({
@@ -1334,10 +1332,10 @@ class DfuDiagnosticsPanel extends StatelessWidget {
     required this.entries,
     required this.usbDeviceSummary,
     required this.portConflictWarnings,
-    required this.serialStateSummary,
+    required this.hidStateSummary,
     required this.isScanningUsb,
     required this.onScanUsb,
-    required this.onForceReleaseSerial,
+    required this.onForceReleaseHid,
     required this.onClearLog,
   });
 
@@ -1373,20 +1371,20 @@ class DfuDiagnosticsPanel extends StatelessWidget {
     if (lower.contains("getstatus")) {
       return "Причина: хост отправил DFU_GETSTATUS до выдачи/подтверждения USB-разрешения или контроллер не ответил.\n"
           "Проверьте:\n"
-          "1) В нативном коде Android перед DFU_GETSTATUS должно быть ожидание результата UsbManager.requestPermission.\n"
-          "2) Плата в ROM DFU (BOOT0=1 при подаче питания), USB Serial полностью закрыт.\n"
+          "1) В MainActivity перед DFU_GETSTATUS должно быть ожидание результата requestHidPermission/requestDfuPermission.\n"
+          "2) Плата в ROM DFU (BOOT0=1 при подаче питания), HID-сессия закрыта.\n"
           "3) OTG-кабель и питание 5V без просадок.";
     }
     if (lower.contains("dnload")) {
-      return "Причина: ошибка передачи блока прошивки (DFU_DNLOAD) или записи страницы Flash.";
+      return "Причина: ошибка передачи блока прошивки (DFU_DNLOAD) или записи сектора Flash STM32F411.";
     }
     if (lower.contains("detach") || lower.contains("claim") || lower.contains("interface")) {
-      return "Причина: не удалось захватить USB DFU интерфейс Android (проверьте разрешение USB Host и освобождение Serial-порта).";
+      return "Причина: не удалось захватить USB DFU интерфейс Android (проверьте разрешение USB Host и освобождение HID-сессии).";
     }
     if (lower.contains("not found") || lower.contains("не найден")) {
-      return "Причина: STM32 в режиме DFU (VID 0x0483, PID 0xDF11) не обнаружен на шине USB.";
+      return "Причина: STM32F411 в режиме DFU (VID 0x0483, PID 0xDF11) не обнаружен на шине USB.";
     }
-    return "Проверьте подключение OTG, режим BOOT0, освобождение Serial-порта и полный лог ниже.";
+    return "Проверьте подключение OTG, режим BOOT0, освобождение HID-сессии и полный лог ниже.";
   }
 
   @override
@@ -1414,7 +1412,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
               children: [
                 const Expanded(
                   child: Text(
-                    "Полная диагностика DFU и портов",
+                    "Полная диагностика DFU и USB HID",
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
@@ -1451,7 +1449,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                 border: Border.all(color: Colors.white10),
               ),
               child: Text(
-                "Состояние SerialService: $serialStateSummary",
+                "Состояние HID-сервиса: $hidStateSummary",
                 style: const TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 12,
@@ -1473,7 +1471,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      "Проверка портов и шины (возможные помехи):",
+                      "Проверка HID / DFU и шины:",
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.bold,
@@ -1583,7 +1581,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                     onPressed: isScanningUsb ? null : onScanUsb,
                     icon: const Icon(Icons.usb_rounded, size: 18),
                     label: Text(
-                      isScanningUsb ? "Поиск USB..." : "Проверить порты / DFU",
+                      isScanningUsb ? "Поиск HID/DFU..." : "Проверить HID / DFU",
                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                     ),
                     style: OutlinedButton.styleFrom(
@@ -1597,7 +1595,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 OutlinedButton(
-                  onPressed: onForceReleaseSerial,
+                  onPressed: onForceReleaseHid,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.cyanAccent,
                     side: const BorderSide(color: Colors.white24),
@@ -1607,7 +1605,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                     ),
                   ),
                   child: const Text(
-                    "Сброс Serial",
+                    "Сброс HID",
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -1624,7 +1622,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                           Clipboard.setData(ClipboardData(text: fullLogText));
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              content: Text("Лог диагностики DFU скопирован"),
+                              content: Text("Лог диагностики DFU / HID скопирован"),
                               duration: Duration(seconds: 2),
                             ),
                           );
@@ -1653,7 +1651,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      "Обнаруженные USB устройства на шине:",
+                      "Обнаруженные USB HID / DFU устройства:",
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
@@ -1678,7 +1676,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
             ],
             const SizedBox(height: 10),
             const Text(
-              "Журнал шагов DFU (таймштампы и статусы):",
+              "Журнал шагов DFU / HID (таймштампы и статусы):",
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.bold,
@@ -1697,7 +1695,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
               ),
               child: entries.isEmpty
                   ? const Text(
-                      "Журнал пуст. Нажмите «Проверить порты / DFU» или запустите прошивку STM32F401.",
+                      "Журнал пуст. Нажмите «Проверить HID / DFU» или запустите прошивку STM32F411.",
                       style: TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 12,
@@ -1823,32 +1821,31 @@ class _SettingsTabState extends State<SettingsTab> {
   @override
   void initState() {
     super.initState();
-    if (!_isDfuRunning && SerialService.isConnected && SerialService.usbPort != null) {
+    if (!_isDfuRunning && SerialService.isConnected && SerialService.isHidOpen) {
       unawaited(SerialService.sendCommand("mon"));
     }
   }
 
   @override
   void dispose() {
-    if (!_isDfuRunning && SerialService.isConnected && SerialService.usbPort != null) {
+    if (!_isDfuRunning && SerialService.isConnected && SerialService.isHidOpen) {
       unawaited(SerialService.sendCommand("stop"));
     }
     super.dispose();
   }
 
-  String _getSerialStateSummary() {
+  String _getHidStateSummary() {
     final active = SerialService.activeDevice;
     final activeInfo = active != null
-        ? "${active.productName ?? active.deviceName} (id=${active.deviceId}, vid=${active.vid}, pid=${active.pid})"
+        ? "${active.productName} (id=${active.deviceId}, vid=${active.vidHex}, pid=${active.pidHex}, ${active.packetSize}B)"
         : "нет";
-    final portRef = SerialService.usbPort != null ? "присутствует" : "null";
-    return "connected=${SerialService.isConnected}, busy=${SerialService.isBusy}, port=$portRef, dev=$activeInfo";
+    return "connected=${SerialService.isConnected}, hidOpen=${SerialService.isHidOpen}, busy=${SerialService.isBusy}, dev=$activeInfo";
   }
 
   String _inferDfuStage(String msg) {
     final lower = msg.toLowerCase();
-    if (lower.contains("serial") || lower.contains("закрытие") || lower.contains("порт")) {
-      return "PORT_CHECK";
+    if (lower.contains("hid") || lower.contains("закрытие") || lower.contains("освобождение")) {
+      return "HID_CHECK";
     }
     if (lower.contains("поиск") || lower.contains("find") || lower.contains("device")) {
       return "USB_DISCOVERY";
@@ -1882,7 +1879,7 @@ class _SettingsTabState extends State<SettingsTab> {
       progress: progress,
       isError: isError,
     );
-    SerialService.appendLog(">> [DFU][$stage] $message\n");
+    SerialService.appendLog(">> [DFU/HID][$stage] $message\n");
     if (!mounted) return;
     setState(() {
       _dfuStage = stage;
@@ -1896,103 +1893,91 @@ class _SettingsTabState extends State<SettingsTab> {
     });
   }
 
-  Future<(List<String>, List<String>)> _inspectBusAndConflicts(List<UsbDevice> devices) async {
+  Future<(List<String>, List<String>)> _inspectHidAndDfuBus() async {
     final warnings = <String>[];
+    final summary = <String>[];
 
-    if (SerialService.isConnected || SerialService.usbPort != null || SerialService.activeDevice != null) {
+    if (SerialService.isConnected || SerialService.isHidOpen || SerialService.activeDevice != null) {
       warnings.add(
-        "SerialService всё ещё активен или удерживает порт (${_getSerialStateSummary()}).",
+        "HID-сессия активна (${_getHidStateSummary()}) — перед DFU её нужно закрыть.",
       );
     }
     if (SerialService.isBusy) {
-      warnings.add("SerialService занят (isBusy=true) — нажмите «Сброс Serial».");
+      warnings.add("HID-сервис занят (isBusy=true) — нажмите «Сброс HID».");
     }
 
-    if (devices.isEmpty) {
-      warnings.add("На USB-шине нет ни одного устройства.");
-      return (["• USB устройства не найдены"], warnings);
-    }
-
-    if (devices.length > 1) {
-      warnings.add(
-        "На шине подключено сразу ${devices.length} USB-устройств — оставьте только плату STM32 в режиме DFU.",
+    final hidMap = await DfuService.findHidDevice();
+    if (hidMap != null) {
+      final hid = HidDeviceInfo.fromMap(hidMap);
+      summary.add(
+        "• ${hid.productName} (id=${hid.deviceId}) | VID:${hid.vidHex} PID:${hid.pidHex} | ${hid.packetSize}B [USB HID XFire]",
       );
-    }
-
-    final dfuCount = devices.where((d) => d.vid == 0x0483 && d.pid == 0xDF11).length;
-    if (dfuCount == 0) {
-      warnings.add("Устройство STM32 ROM DFU (VID 0x0483, PID 0xDF11) не найдено.");
-    } else if (dfuCount > 1) {
-      warnings.add("Найдено сразу $dfuCount устройств с PID 0xDF11 — оставьте только одно.");
-    }
-
-    final summary = devices.map((d) {
-      final vidHex = d.vid != null
-          ? "0x${d.vid!.toRadixString(16).padLeft(4, '0').toUpperCase()}"
-          : "----";
-      final pidHex = d.pid != null
-          ? "0x${d.pid!.toRadixString(16).padLeft(4, '0').toUpperCase()}"
-          : "----";
-      final isStmDfu = d.vid == 0x0483 && d.pid == 0xDF11;
-      final isStmCdc = d.vid == 0x0483 && d.pid == 0x5740;
-      if (!isStmDfu) {
-        warnings.add(
-          "Устройство не в DFU: ${d.productName ?? d.deviceName} (VID:$vidHex PID:$pidHex, id=${d.deviceId}).",
-        );
+      if (!hid.hasPermission) {
+        warnings.add("Для XFire HID (${hid.vidHex}:${hid.pidHex}) ещё не выдано USB-разрешение.");
       }
-      final modeTag = isStmDfu
-          ? "[STM32 ROM DFU — OK]"
-          : (isStmCdc
-              ? "[STM32 CDC/Serial — НЕ DFU]"
-              : "[Другое USB-устройство]");
-      final name = (d.productName != null && d.productName!.trim().isNotEmpty)
-          ? d.productName!.trim()
-          : d.deviceName;
-      return "• $name (id=${d.deviceId}) | VID:$vidHex PID:$pidHex $modeTag";
-    }).toList();
+    }
+
+    final dfuMap = await DfuService.findDfuDevice();
+    if (dfuMap != null) {
+      final dfu = HidDeviceInfo.fromMap(dfuMap);
+      summary.add(
+        "• ${dfu.productName} (id=${dfu.deviceId}) | VID:${dfu.vidHex} PID:${dfu.pidHex} [STM32 ROM DFU — OK]",
+      );
+      if (!dfu.hasPermission) {
+        warnings.add("Для STM32 DFU (${dfu.vidHex}:${dfu.pidHex}) ещё не выдано USB-разрешение.");
+      }
+    }
+
+    if (summary.isEmpty) {
+      warnings.add("На шине USB не найдены ни XFire HID (0x1209:0xAF11), ни STM32 DFU (0x0483:0xDF11).");
+      return (["• Устройства HID / DFU не найдены"], warnings);
+    }
+
+    if (dfuMap == null) {
+      warnings.add("STM32F411 в режиме DFU (VID 0x0483, PID 0xDF11) пока не обнаружен (плата в HID/штатном режиме).");
+    }
 
     return (summary, warnings);
   }
 
-  Future<void> _scanDfuDevicesManually() async {
+  Future<void> _scanHidAndDfuManually() async {
     if (_isScanningDfuUsb) return;
     setState(() => _isScanningDfuUsb = true);
     try {
-      final devices = await UsbSerial.listDevices();
-      final (summary, warnings) = await _inspectBusAndConflicts(devices);
+      final (summary, warnings) = await _inspectHidAndDfuBus();
       if (!mounted) return;
       setState(() {
         _dfuUsbSummary = summary;
         _portConflictWarnings = warnings;
       });
       _recordDfuLog(
-        "PORT_CHECK",
-        "Устройств: ${devices.length}, предупреждений: ${warnings.length}. ${warnings.isEmpty ? 'Конфликтов нет' : warnings.join(' ; ')}",
+        "HID_CHECK",
+        "Найдено записей: ${summary.length}, предупреждений: ${warnings.length}. ${warnings.isEmpty ? 'Конфликтов нет' : warnings.join(' ; ')}",
         _dfuProgress,
       );
     } catch (e) {
-      _recordDfuLog("PORT_CHECK", "Ошибка проверки портов/USB: $e", _dfuProgress, isError: true);
+      _recordDfuLog("HID_CHECK", "Ошибка проверки HID/DFU: $e", _dfuProgress, isError: true);
     } finally {
       if (mounted) setState(() => _isScanningDfuUsb = false);
     }
   }
 
-  Future<void> _forceReleaseSerial() async {
-    _recordDfuLog("PORT_CHECK", "Остановка мониторинга и освобождение SerialService...", _dfuProgress);
+  Future<void> _forceReleaseHid() async {
+    _recordDfuLog("HID_CHECK", "Остановка мониторинга и закрытие HID-сессии...", _dfuProgress);
     try {
-      if (SerialService.isConnected && SerialService.usbPort != null) {
+      if (SerialService.isConnected && SerialService.isHidOpen) {
         await SerialService.sendCommand("stop").timeout(const Duration(milliseconds: 500));
       }
     } catch (_) {}
 
     try {
       await SerialService.disconnect().timeout(const Duration(seconds: 2));
-      _recordDfuLog("PORT_CHECK", "SerialService освобождён (${_getSerialStateSummary()})", _dfuProgress);
+      _recordDfuLog("HID_CHECK", "HID-сессия освобождена (${_getHidStateSummary()})", _dfuProgress);
     } catch (e) {
-      _recordDfuLog("PORT_CHECK", "Таймаут/ошибка при освобождении SerialService: $e", _dfuProgress, isError: true);
+      _recordDfuLog("HID_CHECK", "Таймаут/ошибка при освобождении HID: $e", _dfuProgress, isError: true);
     }
     await Future.delayed(const Duration(milliseconds: 250));
-    await _scanDfuDevicesManually();
+    await _scanHidAndDfuManually();
     if (mounted) setState(() {});
   }
 
@@ -2014,30 +1999,29 @@ class _SettingsTabState extends State<SettingsTab> {
       });
     }
 
-    _recordDfuLog("INIT", "Запуск прошивки assets/fc401.bin @ 0x08000000", 0.01);
+    _recordDfuLog("INIT", "Запуск прошивки STM32F411 (assets/fc401.bin @ 0x08000000)", 0.01);
 
     try {
-      _recordDfuLog("PORT_CHECK", "Состояние до отключения: ${_getSerialStateSummary()}", 0.02);
-      if (SerialService.isConnected || SerialService.usbPort != null || SerialService.activeDevice != null) {
-        const msg = "Остановка потока и закрытие USB Serial перед DFU...";
+      _recordDfuLog("HID_CHECK", "Состояние до отключения HID: ${_getHidStateSummary()}", 0.02);
+      if (SerialService.isConnected || SerialService.isHidOpen || SerialService.activeDevice != null) {
+        const msg = "Остановка потока и закрытие HID-сессии перед DFU...";
         onProgress(msg, 0.02);
-        _recordDfuLog("PORT_CHECK", msg, 0.02);
+        _recordDfuLog("HID_CHECK", msg, 0.02);
         try {
-          if (SerialService.isConnected && SerialService.usbPort != null) {
+          if (SerialService.isConnected && SerialService.isHidOpen) {
             await SerialService.sendCommand("stop").timeout(const Duration(milliseconds: 500));
           }
         } catch (_) {}
         try {
           await SerialService.disconnect().timeout(const Duration(seconds: 3));
         } catch (e) {
-          _recordDfuLog("PORT_CHECK", "Предупреждение при disconnect(): $e", 0.03);
+          _recordDfuLog("HID_CHECK", "Предупреждение при disconnect(): $e", 0.03);
         }
         await Future.delayed(const Duration(milliseconds: 350));
       }
-      _recordDfuLog("PORT_CHECK", "Состояние после отключения: ${_getSerialStateSummary()}", 0.04);
+      _recordDfuLog("HID_CHECK", "Состояние после отключения HID: ${_getHidStateSummary()}", 0.04);
 
-      final devices = await UsbSerial.listDevices();
-      final (summary, warnings) = await _inspectBusAndConflicts(devices);
+      final (summary, warnings) = await _inspectHidAndDfuBus();
       if (mounted) {
         setState(() {
           _dfuUsbSummary = summary;
@@ -2046,12 +2030,12 @@ class _SettingsTabState extends State<SettingsTab> {
       }
       _recordDfuLog("USB_DISCOVERY", summary.join(" | "), 0.06);
       if (warnings.isNotEmpty) {
-        _recordDfuLog("PORT_CHECK", "Предупреждения: ${warnings.join(' ; ')}", 0.07);
+        _recordDfuLog("HID_CHECK", "Предупреждения: ${warnings.join(' ; ')}", 0.07);
       }
 
       await Future.delayed(const Duration(milliseconds: 250));
 
-      await DfuService.flashF401(
+      await DfuService.flashF411(
         assetPath: 'assets/fc401.bin',
         startAddress: 0x08000000,
         onProgress: (statusMsg, progress) {
@@ -2068,7 +2052,7 @@ class _SettingsTabState extends State<SettingsTab> {
           _dfuProgress = 1.0;
         });
       }
-      _recordDfuLog("COMPLETE", "Прошивка STM32F401 успешно завершена!", 1.0);
+      _recordDfuLog("COMPLETE", "Прошивка STM32F411 успешно завершена!", 1.0);
     } catch (e) {
       final errStr = e.toString();
       if (_dfuStatus != DfuDiagStatus.error) {
@@ -2087,7 +2071,7 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   void _sendIfConnected(String cmd) {
-    if (SerialService.isConnected && SerialService.usbPort != null) {
+    if (SerialService.isConnected && SerialService.isHidOpen) {
       unawaited(SerialService.sendCommand(cmd));
     }
   }
@@ -2237,8 +2221,8 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   void _runCalOrTest(String cmd, String title, String message, {bool isWarning = false}) {
-    if (!SerialService.isConnected || SerialService.usbPort == null) {
-      showAppDialog(context, "Ошибка", "Устройство не подключено!", isError: true);
+    if (!SerialService.isConnected || !SerialService.isHidOpen) {
+      showAppDialog(context, "Ошибка", "HID-устройство не подключено!", isError: true);
     } else {
       unawaited(SerialService.sendCommand(cmd));
       showAppDialog(context, title, message, isError: isWarning);
@@ -3703,7 +3687,7 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         XFireExpansionCard(
           title: "Прошивка DFU и память Flash",
-          subtitle: "Сохранение в ОЗУ->Flash (save),\nсводка (info) и прошивка STM32F401 по DFU",
+          subtitle: "Сохранение в ОЗУ->Flash (save),\nсводка (info) и прошивка STM32F411 по DFU",
           icon: Icons.memory,
           children: [
             XFireActionCard(
@@ -3725,8 +3709,8 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
             ),
             XFireFlashCard(
-              title: "Прошить STM32F401 по DFU\n(v3.22)",
-              targetName: "Полетный контроллер STM32F401 (DFU)",
+              title: "Прошить STM32F411 по DFU\n(v3.27)",
+              targetName: "Полетный контроллер STM32F411 (DFU)",
               onFlash: (onProgress) => _runDfuWithFullDiagnostics(onProgress),
             ),
             DfuDiagnosticsPanel(
@@ -3738,10 +3722,10 @@ class _SettingsTabState extends State<SettingsTab> {
               entries: _dfuEntries,
               usbDeviceSummary: _dfuUsbSummary,
               portConflictWarnings: _portConflictWarnings,
-              serialStateSummary: _getSerialStateSummary(),
+              hidStateSummary: _getHidStateSummary(),
               isScanningUsb: _isScanningDfuUsb,
-              onScanUsb: _scanDfuDevicesManually,
-              onForceReleaseSerial: _forceReleaseSerial,
+              onScanUsb: _scanHidAndDfuManually,
+              onForceReleaseHid: _forceReleaseHid,
               onClearLog: () {
                 setState(() {
                   _dfuEntries.clear();
@@ -3791,7 +3775,7 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
   int _vtxBtnMode = 0;
 
   void _sendIfConnected(String cmd) {
-    if (SerialService.isConnected && SerialService.usbPort != null) {
+    if (SerialService.isConnected && SerialService.isHidOpen) {
       unawaited(SerialService.sendCommand(cmd));
     }
   }
@@ -4051,7 +4035,7 @@ class _RadioTabState extends State<RadioTab> {
   };
 
   void _sendIfConnected(String cmd) {
-    if (SerialService.isConnected && SerialService.usbPort != null) {
+    if (SerialService.isConnected && SerialService.isHidOpen) {
       unawaited(SerialService.sendCommand(cmd));
     }
   }
