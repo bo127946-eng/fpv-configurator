@@ -4,13 +4,15 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+typedef DeviceMap = Map<String, dynamic>;
+
 class SerialService {
   static const MethodChannel _methodChannel = MethodChannel('xfire/cdc');
   static const EventChannel _rxChannel = EventChannel('xfire/cdc_rx');
 
   static bool isConnected = false;
   static bool isBusy = false;
-  static Map<String, dynamic>? activeDevice;
+  static DeviceMap? activeDevice;
   static StreamSubscription<dynamic>? _rxSubscription;
 
   static Future<void> _queue = Future.value();
@@ -65,12 +67,12 @@ class SerialService {
     }
   }
 
-  static Future?> findCdcDevice() async {
+  static Future<DeviceMap?> findCdcDevice() async {
     final dynamic res = await _methodChannel
         .invokeMethod('findCdcDevice')
         .timeout(const Duration(seconds: 5));
     if (res is Map) {
-      return Map<String, dynamic>.from(res);
+      return DeviceMap.from(res);
     }
     return null;
   }
@@ -87,7 +89,7 @@ class SerialService {
       await _closeInternal(statusMessage: "Connecting CDC...");
 
       try {
-        Map<String, dynamic>? found = await findCdcDevice();
+        DeviceMap? found = await findCdcDevice();
         if (found == null) {
           await Future.delayed(const Duration(milliseconds: 250));
           found = await findCdcDevice();
@@ -98,7 +100,7 @@ class SerialService {
           return false;
         }
 
-        Map<String, dynamic> dev = found;
+        DeviceMap dev = found;
         final bool hasPerm = dev['hasPermission'] == true;
         if (!hasPerm) {
           final bool granted = await requestCdcPermission();
@@ -324,13 +326,13 @@ class DfuService {
     });
   }
 
-  static Future?> findDfuDevice() async {
+  static Future<DeviceMap?> findDfuDevice() async {
     _ensureInitialized();
     final dynamic res = await _channel
         .invokeMethod('findDfuDevice')
         .timeout(const Duration(seconds: 5));
     if (res is Map) {
-      return Map<String, dynamic>.from(res);
+      return DeviceMap.from(res);
     }
     return null;
   }
@@ -365,7 +367,7 @@ class DfuService {
       }
 
       onProgress?.call("Поиск STM32F401 в режиме DFU...", 0.02);
-      Map<String, dynamic>? dev = await findDfuDevice();
+      DeviceMap? dev = await findDfuDevice();
       if (dev == null) {
         await Future.delayed(const Duration(milliseconds: 300));
         dev = await findDfuDevice();
@@ -1889,7 +1891,7 @@ class RtxLinkCalculatorCard extends StatelessWidget {
 class DipoleAntennaBlock extends StatelessWidget {
   final bool hasProtectiveSleeve;
   final double sleeveThicknessMm, dipoleTubeDiameterMm, dipoleTopWireSqMm;
-  final Map<String, dynamic> antResults;
+  final DeviceMap antResults;
   final ValueChanged<bool> onSleeveToggle;
   final ValueChanged<double> onSleeveThickChanged,
       onTubeDiamChanged,
@@ -2048,7 +2050,7 @@ class DipoleAntennaBlock extends StatelessWidget {
 
 class KharchenkoAntennaBlock extends StatelessWidget {
   final double kharchenkoWireSqMm;
-  final Map<String, dynamic> antResults;
+  final DeviceMap antResults;
   final ValueChanged<double> onKharcChanged;
   final ValueChanged<double>? onKharcChangeEnd;
 
