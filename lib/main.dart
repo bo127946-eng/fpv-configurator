@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -35,7 +34,7 @@ class _DfuHidScreenState extends State {
   bool busy = false;
   String dfuInfo = 'DFU: idle';
   List hidDevices = [];
-  String binPath = '/sdcard/Download/fc401.bin';
+  String assetPath = 'assets/fc401.bin';
   List logs = [];
 
   void logLine(String text) {
@@ -69,9 +68,9 @@ class _DfuHidScreenState extends State {
       hidDevices = list;
       busy = false;
     });
-    logLine('HID devices count: ${list.length}');
+    logLine('USB entries count: ${list.length}');
     for (final item in list) {
-      logLine('HID: $item');
+      logLine('USB: $item');
     }
   }
 
@@ -91,23 +90,20 @@ class _DfuHidScreenState extends State {
       busy = true;
     });
     try {
-      final f = File(binPath);
-      if (!await f.exists()) {
-        logLine('File not found: $binPath');
-        setState(() {
-          busy = false;
-        });
-        return;
-      }
-      final Uint8List bytes = await f.readAsBytes();
+      logLine('Loading asset: $assetPath');
+      final ByteData bd = await rootBundle.load(assetPath);
+      final Uint8List bytes = bd.buffer.asUint8List(
+        bd.offsetInBytes,
+        bd.lengthInBytes,
+      );
       if (bytes.isEmpty) {
-        logLine('File empty: $binPath');
+        logLine('Asset empty: $assetPath');
         setState(() {
           busy = false;
         });
         return;
       }
-      logLine('Flashing fc401.bin (${bytes.length} bytes) at 0x08000000');
+      logLine('Flashing $assetPath (${bytes.length} bytes) at 0x08000000');
       final ok = await XlibBridge.flashFc401(
         bytes,
         startAddress: 0x08000000,
@@ -115,7 +111,7 @@ class _DfuHidScreenState extends State {
       );
       logLine('Flash result: $ok');
     } catch (e) {
-      logLine('Flash error: $e');
+      logLine('Asset flash error: $e');
     } finally {
       setState(() {
         busy = false;
@@ -147,13 +143,13 @@ class _DfuHidScreenState extends State {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextField(
-              controller: TextEditingController(text: binPath),
+              controller: TextEditingController(text: assetPath),
               decoration: const InputDecoration(
-                labelText: 'Path to fc401.bin',
+                labelText: 'Asset path to fc401.bin',
                 border: OutlineInputBorder(),
               ),
               onChanged: (v) {
-                binPath = v.trim();
+                assetPath = v.trim();
               },
             ),
             const SizedBox(height: 10),
@@ -191,7 +187,7 @@ class _DfuHidScreenState extends State {
               ),
             ),
             const SizedBox(height: 6),
-            Text('HID Devices (${hidDevices.length}):'),
+            Text('USB / HID Devices (${hidDevices.length}):'),
             SizedBox(
               height: 95,
               child: ListView.builder(
