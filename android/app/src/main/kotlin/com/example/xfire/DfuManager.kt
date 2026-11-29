@@ -1,4 +1,4 @@
-package com.example.xfire
+package com.example.xfire_configurator
 
 import android.app.Activity
 import android.app.PendingIntent
@@ -22,11 +22,11 @@ import java.util.concurrent.Executors
 
 class DfuManager(
     private val activity: Activity,
+    private val onBeforeDfuStart: (() -> Unit)? = null,
     private val mainHandler: Handler = Handler(Looper.getMainLooper())
 ) {
     companion object {
         const val CHANNEL = "xfire/dfu"
-        private const val ACTION_USB_PERMISSION = "com.example.xfire.USB_DFU_PERMISSION"
 
         private const val STM32_VID = 0x0483
         private const val STM32_DFU_PID = 0xDF11
@@ -51,6 +51,9 @@ class DfuManager(
         private const val DFU_XFER_SIZE = 2048
     }
 
+    private val permissionAction: String
+        get() = "${activity.packageName}.USB_DFU_PERMISSION"
+
     private data class DfuStatus(
         val status: Int,
         val pollTimeoutMs: Int,
@@ -73,7 +76,11 @@ class DfuManager(
                 "requestDfuPermission" -> handleRequestDfuPermission(result)
                 "flashF401" -> {
                     val args = call.arguments as? Map<*, *>
-                    val firmware = args?.get("firmware") as? ByteArray
+                    val firmware = when (val raw = args?.get("firmware")) {
+                        is ByteArray -> raw
+                        is List<*> -> raw.mapNotNull { (it as? Number)?.toInt()?.toByte() }.toByteArray()
+                        else -> null
+                    }
                     val startAddress = (args?.get("startAddress") as? Number)?.toInt() ?: FLASH_START_ADDR
                     if (firmware == null || firmware.isEmpty()) {
                         result.error("INVALID_ARGS", "Пустой буфер прошивки (firmware)", null)
@@ -109,6 +116,9 @@ class DfuManager(
     private fun getUsbManager(): UsbManager =
         activity.getSystemService(Context.USB_SERVICE) as UsbManager
 
+    private fun isDfuInterface(intf: UsbInterface): Boolean =
+        intf.interfaceClass == UsbConstants.USB_CLASS_APP_SPEC && intf.interfaceSubclass == 0x01
+
     private fun findStm32DfuDevice(usbManager: UsbManager): UsbDevice? {
         val deviceList = usbManager.deviceList.values
         deviceList.firstOrNull { it.vendorId == STM32_VID && it.productId == STM32_DFU_PID }?.let {
@@ -116,15 +126,26 @@ class DfuManager(
         }
         return deviceList.firstOrNull { dev ->
             for (i in 0 until dev.interfaceCount) {
-                val intf = dev.getInterface(i)
-                if (intf.interfaceClass == UsbConstants.USB_CLASS_APP_SPEC &&
-                    intf.interfaceSubclass == 0x01
-                ) {
+                if (isDfuInterface(dev.getInterface(i))) {
                     return@firstOrNull true
                 }
             }
             false
         }
+    }
+
+    private fun selectFlashDfuInterface(dev: UsbDevice): UsbInterface? {
+        var firstDfu: UsbInterface? = null
+        for (i in 0 until dev.interfaceCount) {
+            val candidate = dev.getInterface(i)
+            if (isDfuInterface(candidate)) {
+                if (firstDfu == null) firstDfu = candidate
+                if (candidate.alternateSetting == 0) {
+                    return candidate
+                }
+            }
+        }
+        return firstDfu
     }
 
     private fun handleFindDfuDevice(result: MethodChannel.Result) {
@@ -163,6 +184,15 @@ class DfuManager(
         permissionReceiver = null
     }
 
+    @Suppress("DEPRECATION")
+    private fun extractDeviceFromIntent(intent: Intent): UsbDevice? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+        } else {
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+        }
+    }
+
     private fun handleRequestDfuPermission(result: MethodChannel.Result) {
         mainHandler.post {
             val usbManager = getUsbManager()
@@ -186,22 +216,30 @@ class DfuManager(
             pendingPermissionResult = result
             cleanupPermissionReceiver()
 
+            val actionName = permissionAction
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
-                    if (intent?.action != ACTION_USB_PERMISSION) return
-                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    if (intent?.action != actionName) return
+                    val mgr = getUsbManager()
+                    val intentDev = extractDeviceFromIntent(intent)
+                    val freshDev = findStm32DfuDevice(mgr) ?: intentDev
+                    val grantedExtra = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    val grantedNow = grantedExtra ||
+                        (intentDev != null && mgr.hasPermission(intentDev)) ||
+                        (freshDev != null && mgr.hasPermission(freshDev))
+
                     cleanupPermissionReceiver()
                     val pending = pendingPermissionResult
                     pendingPermissionResult = null
-                    if (granted) {
+                    if (grantedNow) {
                         postProgress("USB-разрешение получено, стабилизация шины...", 0.06)
                     }
-                    pending?.success(granted)
+                    pending?.success(grantedNow)
                 }
             }
             permissionReceiver = receiver
 
-            val filter = IntentFilter(ACTION_USB_PERMISSION)
+            val filter = IntentFilter(actionName)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 activity.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
@@ -214,13 +252,15 @@ class DfuManager(
             } else {
                 PendingIntent.FLAG_UPDATE_CURRENT
             }
-            val intent = Intent(ACTION_USB_PERMISSION).apply {
+            val intent = Intent(actionName).apply {
                 setPackage(activity.packageName)
             }
-            val pendingIntent = PendingIntent.getBroadcast(activity, 0, intent, flags)
+            val pendingIntent = PendingIntent.getBroadcast(activity, 101, intent, flags)
 
             val timeoutRunnable = Runnable {
-                val grantedNow = getUsbManager().hasPermission(dev)
+                val mgr = getUsbManager()
+                val freshDev = findStm32DfuDevice(mgr)
+                val grantedNow = freshDev != null && mgr.hasPermission(freshDev)
                 cleanupPermissionReceiver()
                 val pending = pendingPermissionResult
                 pendingPermissionResult = null
@@ -233,57 +273,76 @@ class DfuManager(
         }
     }
 
+    private fun openDfuSessionWithRetry(usbManager: UsbManager): Triple<UsbDeviceConnection, UsbInterface, Int> {
+        var lastError: Exception? = null
+        // Даём шине время стабилизироваться после закрытия диалога разрешения
+        Thread.sleep(250)
+
+        for (attempt in 1..10) {
+            try {
+                val dev = findStm32DfuDevice(usbManager)
+                    ?: throw IllegalStateException("STM32F401 в режиме DFU не найден")
+
+                if (!usbManager.hasPermission(dev)) {
+                    throw SecurityException("Нет USB-разрешения для DFU устройства")
+                }
+
+                val targetInterface = selectFlashDfuInterface(dev)
+                    ?: throw IllegalStateException("DFU интерфейс не найден")
+
+                val conn = usbManager.openDevice(dev)
+                    ?: throw IllegalStateException("Не удалось открыть UsbDeviceConnection (попытка $attempt)")
+
+                if (!conn.claimInterface(targetInterface, true)) {
+                    conn.close()
+                    throw IllegalStateException("Не удалось захватить DFU интерфейс #${targetInterface.id} (попытка $attempt)")
+                }
+
+                try {
+                    conn.setInterface(targetInterface)
+                } catch (_: Exception) {
+                }
+
+                return Triple(conn, targetInterface, targetInterface.id)
+            } catch (e: Exception) {
+                lastError = e
+                Thread.sleep(250)
+            }
+        }
+        throw lastError ?: IllegalStateException("Не удалось открыть DFU соединение")
+    }
+
     private fun handleFlashF401(firmware: ByteArray, startAddress: Int, result: MethodChannel.Result) {
         executor.execute {
             var connection: UsbDeviceConnection? = null
             var claimedInterface: UsbInterface? = null
             try {
+                try {
+                    onBeforeDfuStart?.invoke()
+                } catch (_: Exception) {
+                }
+
                 val usbManager = getUsbManager()
-                val device = findStm32DfuDevice(usbManager)
-                    ?: throw IllegalStateException("STM32F401 в режиме DFU не найден")
-
-                if (!usbManager.hasPermission(device)) {
-                    throw SecurityException("Нет USB-разрешения для DFU устройства")
-                }
-
                 postProgress("Открытие USB соединения с STM32 DFU...", 0.12)
-                var dfuInterface: UsbInterface? = null
-                for (i in 0 until device.interfaceCount) {
-                    val candidate = device.getInterface(i)
-                    if (candidate.interfaceClass == UsbConstants.USB_CLASS_APP_SPEC &&
-                        candidate.interfaceSubclass == 0x01
-                    ) {
-                        dfuInterface = candidate
-                        break
-                    }
-                }
-                val targetInterface = dfuInterface ?: device.getInterface(0)
-                    ?: throw IllegalStateException("DFU интерфейс не найден")
 
-                val conn = usbManager.openDevice(device)
-                    ?: throw IllegalStateException("Не удалось открыть UsbDeviceConnection")
+                val (conn, targetInterface, interfaceId) = openDfuSessionWithRetry(usbManager)
                 connection = conn
-
-                if (!conn.claimInterface(targetInterface, true)) {
-                    throw IllegalStateException("Не удалось захватить DFU интерфейс #${targetInterface.id}")
-                }
                 claimedInterface = targetInterface
-                val interfaceId = targetInterface.id
 
                 Thread.sleep(150)
 
-                var status = getDfuStatus(conn, interfaceId, timeoutMs = 2000)
+                var status = getDfuStatusWithRetry(conn, interfaceId, timeoutMs = 2000)
                 if (status.state == STATE_DFU_ERROR) {
                     postProgress("DFU_CLRSTATUS: сброс ошибки DFU...", 0.14)
                     clearDfuStatus(conn, interfaceId)
-                    Thread.sleep(100)
-                    status = getDfuStatus(conn, interfaceId, timeoutMs = 2000)
+                    Thread.sleep(150)
+                    status = getDfuStatusWithRetry(conn, interfaceId, timeoutMs = 2000)
                 }
                 if (status.state == STATE_APP_IDLE) {
                     postProgress("DFU_DETACH: перевод в DFU_IDLE...", 0.15)
                     detachApp(conn, interfaceId)
-                    Thread.sleep(300)
-                    status = getDfuStatus(conn, interfaceId, timeoutMs = 2000)
+                    Thread.sleep(350)
+                    status = getDfuStatusWithRetry(conn, interfaceId, timeoutMs = 2000)
                 }
 
                 val sectorsToErase = getF401SectorsForRange(startAddress, firmware.size)
@@ -325,9 +384,9 @@ class DfuManager(
                 }
 
                 postProgress("DFU_MANIFEST: завершение записи и запуск прошивки...", 0.94)
-                dnloadBlock(conn, interfaceId, 2, ByteArray(0))
                 try {
-                    getDfuStatus(conn, interfaceId, timeoutMs = 2000)
+                    dnloadBlock(conn, interfaceId, 0, ByteArray(0))
+                    getDfuStatus(conn, interfaceId, timeoutMs = 1500)
                 } catch (_: Exception) {
                 }
 
@@ -402,6 +461,19 @@ class DfuManager(
         if (sent < 0) throw IllegalStateException("Сбой DFU_CLRSTATUS ($sent)")
     }
 
+    private fun getDfuStatusWithRetry(conn: UsbDeviceConnection, interfaceId: Int, timeoutMs: Int): DfuStatus {
+        var lastErr: Exception? = null
+        for (i in 1..4) {
+            try {
+                return getDfuStatus(conn, interfaceId, timeoutMs)
+            } catch (e: Exception) {
+                lastErr = e
+                Thread.sleep(150)
+            }
+        }
+        throw lastErr ?: IllegalStateException("Сбой DFU_GETSTATUS")
+    }
+
     private fun getDfuStatus(conn: UsbDeviceConnection, interfaceId: Int, timeoutMs: Int = 1500): DfuStatus {
         val buf = ByteArray(6)
         val read = conn.controlTransfer(
@@ -466,7 +538,7 @@ class DfuManager(
         var lastStatus: DfuStatus? = null
 
         while (System.currentTimeMillis() < deadline) {
-            val st = getDfuStatus(conn, interfaceId, timeoutMs = 2000)
+            val st = getDfuStatusWithRetry(conn, interfaceId, timeoutMs = 2000)
             lastStatus = st
 
             if (st.state == STATE_DFU_ERROR) {
