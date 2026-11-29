@@ -741,12 +741,14 @@ class _XFireBatchApplyCardState extends State<XFireBatchApplyCard> {
   Future<void> _handleTap() async {
     if (_isSending) return;
     if (!SerialService.isConnected) {
-      showAppDialog(
-        context,
-        "Ошибка соединения",
-        "Устройство не подключено\nпо USB CDC!",
-        isError: true,
-      );
+      if (mounted) {
+        showAppDialog(
+          context,
+          "Ошибка соединения",
+          "Устройство не подключено\nпо USB CDC!",
+          isError: true,
+        );
+      }
       return;
     }
 
@@ -1356,7 +1358,7 @@ class _XFireSliderCardState extends State<XFireSliderCard> {
                     value: clampedValue,
                     min: widget.min,
                     max: widget.max,
-                    divisions: widget.divisions > 0 ? widget.divisions : 1,
+                    divisions: widget.divisions > 0 ? widget.divisions : null,
                     onChanged: widget.onChanged,
                     onChangeEnd: widget.onChangeEnd,
                   ),
