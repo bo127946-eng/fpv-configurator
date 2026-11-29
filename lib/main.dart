@@ -1939,7 +1939,7 @@ class _SettingsTabState extends State<SettingsTab> {
     });
   }
 
-  Future>> _inspectHidAndDfuBus() async {
+  Future> _inspectHidAndDfuBus() async {
     final warnings = <String>[];
     final summary = <String>[];
 
