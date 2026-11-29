@@ -1,4 +1,4 @@
-package com.example.xfire
+package com.example.xfire_configurator
 
 import android.app.Activity
 import android.app.PendingIntent
@@ -19,7 +19,9 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class CdcManager(
     private val activity: Activity,
@@ -28,19 +30,21 @@ class CdcManager(
     companion object {
         const val METHOD_CHANNEL = "xfire/cdc"
         const val EVENT_CHANNEL = "xfire/cdc_rx"
-        private const val ACTION_USB_PERMISSION = "com.example.xfire.USB_CDC_PERMISSION"
 
         private const val STM32_VID = 0x0483
         private const val STM32_CDC_PID = 0x5740
 
         private const val CDC_SET_CONTROL_LINE_STATE = 0x22
-        private const val CDC_SET_LINE_CODING = 0x20
         private const val REQ_TYPE_CDC_OUT = 0x21 // Host->Device | Class | Interface
     }
 
+    private val permissionAction: String
+        get() = "${activity.packageName}.USB_CDC_PERMISSION"
+
     private val ioExecutor = Executors.newSingleThreadExecutor()
-    private val rxExecutor = Executors.newSingleThreadExecutor()
+    private var rxExecutor = Executors.newSingleThreadExecutor()
     private val rxRunning = AtomicBoolean(false)
+    private val sessionCounter = AtomicInteger(0)
 
     private var methodChannel: MethodChannel? = null
     private var eventChannel: EventChannel? = null
@@ -62,6 +66,7 @@ class CdcManager(
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "findCdcDevice" -> handleFindCdcDevice(result)
+                "listAllUsbDevices" -> handleListAllUsbDevices(result)
                 "requestCdcPermission" -> handleRequestCdcPermission(result)
                 "openCdc" -> {
                     val args = call.arguments as? Map<*, *>
@@ -77,6 +82,7 @@ class CdcManager(
                     val args = call.arguments as? Map<*, *>
                     val data = when (val raw = args?.get("data")) {
                         is ByteArray -> raw
+                        is List<*> -> raw.mapNotNull { (it as? Number)?.toInt()?.toByte() }.toByteArray()
                         is String -> raw.toByteArray(Charsets.UTF_8)
                         else -> null
                     }
@@ -103,6 +109,10 @@ class CdcManager(
         })
     }
 
+    fun closeNow() {
+        closeInternal()
+    }
+
     fun dispose() {
         cleanupPermissionReceiver()
         pendingPermissionResult = null
@@ -112,7 +122,10 @@ class CdcManager(
         eventChannel?.setStreamHandler(null)
         eventChannel = null
         ioExecutor.shutdownNow()
-        rxExecutor.shutdownNow()
+        try {
+            rxExecutor.shutdownNow()
+        } catch (_: Exception) {
+        }
     }
 
     private fun postRxBytes(bytes: ByteArray) {
@@ -125,22 +138,84 @@ class CdcManager(
     private fun getUsbManager(): UsbManager =
         activity.getSystemService(Context.USB_SERVICE) as UsbManager
 
+    private fun isDfuInterface(intf: UsbInterface): Boolean =
+        intf.interfaceClass == UsbConstants.USB_CLASS_APP_SPEC && intf.interfaceSubclass == 0x01
+
+    private fun extractBulkPair(intf: UsbInterface): Pair<UsbEndpoint, UsbEndpoint>? {
+        var inEp: UsbEndpoint? = null
+        var outEp: UsbEndpoint? = null
+        for (j in 0 until intf.endpointCount) {
+            val ep = intf.getEndpoint(j)
+            if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                if (ep.direction == UsbConstants.USB_DIR_IN && inEp == null) inEp = ep
+                if (ep.direction == UsbConstants.USB_DIR_OUT && outEp == null) outEp = ep
+            }
+        }
+        return if (inEp != null && outEp != null) inEp to outEp else null
+    }
+
+    private fun findCdcBulkInterface(dev: UsbDevice): Pair<UsbInterface, Pair<UsbEndpoint, UsbEndpoint>>? {
+        for (i in 0 until dev.interfaceCount) {
+            val intf = dev.getInterface(i)
+            if (!isDfuInterface(intf) && intf.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA) {
+                val pair = extractBulkPair(intf)
+                if (pair != null) return intf to pair
+            }
+        }
+        for (i in 0 until dev.interfaceCount) {
+            val intf = dev.getInterface(i)
+            if (!isDfuInterface(intf)) {
+                val pair = extractBulkPair(intf)
+                if (pair != null) return intf to pair
+            }
+        }
+        return null
+    }
+
     private fun findStm32CdcDevice(usbManager: UsbManager): UsbDevice? {
         val list = usbManager.deviceList.values
-        list.firstOrNull { it.vendorId == STM32_VID && it.productId == STM32_CDC_PID }?.let {
-            return it
-        }
-        return list.firstOrNull { dev ->
-            var hasCdcData = false
+        list.firstOrNull { dev ->
+            dev.vendorId == STM32_VID && dev.productId == STM32_CDC_PID && findCdcBulkInterface(dev) != null
+        }?.let { return it }
+
+        list.firstOrNull { dev ->
             for (i in 0 until dev.interfaceCount) {
                 val intf = dev.getInterface(i)
-                if (intf.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA) {
-                    hasCdcData = true
-                    break
+                if (!isDfuInterface(intf) &&
+                    intf.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA &&
+                    extractBulkPair(intf) != null
+                ) {
+                    return@firstOrNull true
                 }
             }
-            hasCdcData
+            false
+        }?.let { return it }
+
+        list.firstOrNull { dev ->
+            dev.vendorId == STM32_VID && findCdcBulkInterface(dev) != null
+        }?.let { return it }
+
+        return list.firstOrNull { dev -> findCdcBulkInterface(dev) != null }
+    }
+
+    private fun deviceToMap(usbManager: UsbManager, dev: UsbDevice): Map<String, Any?> {
+        val classes = mutableListOf<Int>()
+        for (i in 0 until dev.interfaceCount) {
+            classes.add(dev.getInterface(i).interfaceClass)
         }
+        return mapOf(
+            "deviceId" to dev.deviceId,
+            "deviceName" to dev.deviceName,
+            "productName" to (dev.productName ?: "USB Device"),
+            "manufacturerName" to (dev.manufacturerName ?: ""),
+            "vendorId" to dev.vendorId,
+            "productId" to dev.productId,
+            "interfaceCount" to dev.interfaceCount,
+            "interfaceClasses" to classes,
+            "hasBulkPair" to (findCdcBulkInterface(dev) != null),
+            "hasPermission" to usbManager.hasPermission(dev),
+            "isOpen" to (connection != null && activeDeviceId == dev.deviceId)
+        )
     }
 
     private fun handleFindCdcDevice(result: MethodChannel.Result) {
@@ -148,21 +223,25 @@ class CdcManager(
             try {
                 val usbManager = getUsbManager()
                 val dev = findStm32CdcDevice(usbManager)
-                val map = dev?.let {
-                    mapOf(
-                        "deviceId" to it.deviceId,
-                        "deviceName" to it.deviceName,
-                        "productName" to (it.productName ?: "STM32 CDC"),
-                        "vendorId" to it.vendorId,
-                        "productId" to it.productId,
-                        "hasPermission" to usbManager.hasPermission(it),
-                        "isOpen" to (connection != null && activeDeviceId == it.deviceId)
-                    )
-                }
+                val map = dev?.let { deviceToMap(usbManager, it) }
                 mainHandler.post { result.success(map) }
             } catch (e: Exception) {
                 mainHandler.post {
                     result.error("CDC_FIND_ERROR", "Ошибка поиска CDC устройства: ${e.message}", null)
+                }
+            }
+        }
+    }
+
+    private fun handleListAllUsbDevices(result: MethodChannel.Result) {
+        ioExecutor.execute {
+            try {
+                val usbManager = getUsbManager()
+                val items = usbManager.deviceList.values.map { deviceToMap(usbManager, it) }
+                mainHandler.post { result.success(items) }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    result.error("USB_LIST_ERROR", "Ошибка списка USB устройств: ${e.message}", null)
                 }
             }
         }
@@ -178,6 +257,15 @@ class CdcManager(
             }
         }
         permissionReceiver = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractDeviceFromIntent(intent: Intent): UsbDevice? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+        } else {
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+        }
     }
 
     private fun handleRequestCdcPermission(result: MethodChannel.Result) {
@@ -200,19 +288,27 @@ class CdcManager(
             pendingPermissionResult = result
             cleanupPermissionReceiver()
 
+            val actionName = permissionAction
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
-                    if (intent?.action != ACTION_USB_PERMISSION) return
-                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    if (intent?.action != actionName) return
+                    val mgr = getUsbManager()
+                    val intentDev = extractDeviceFromIntent(intent)
+                    val freshDev = findStm32CdcDevice(mgr) ?: intentDev
+                    val grantedExtra = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    val grantedNow = grantedExtra ||
+                        (intentDev != null && mgr.hasPermission(intentDev)) ||
+                        (freshDev != null && mgr.hasPermission(freshDev))
+
                     cleanupPermissionReceiver()
                     val pending = pendingPermissionResult
                     pendingPermissionResult = null
-                    pending?.success(granted)
+                    pending?.success(grantedNow)
                 }
             }
             permissionReceiver = receiver
 
-            val filter = IntentFilter(ACTION_USB_PERMISSION)
+            val filter = IntentFilter(actionName)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 activity.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
@@ -225,13 +321,15 @@ class CdcManager(
             } else {
                 PendingIntent.FLAG_UPDATE_CURRENT
             }
-            val intent = Intent(ACTION_USB_PERMISSION).apply {
+            val intent = Intent(actionName).apply {
                 setPackage(activity.packageName)
             }
-            val pendingIntent = PendingIntent.getBroadcast(activity, 1, intent, flags)
+            val pendingIntent = PendingIntent.getBroadcast(activity, 102, intent, flags)
 
             val timeoutRunnable = Runnable {
-                val grantedNow = getUsbManager().hasPermission(dev)
+                val mgr = getUsbManager()
+                val freshDev = findStm32CdcDevice(mgr)
+                val grantedNow = freshDev != null && mgr.hasPermission(freshDev)
                 cleanupPermissionReceiver()
                 val pending = pendingPermissionResult
                 pendingPermissionResult = null
@@ -248,60 +346,85 @@ class CdcManager(
         ioExecutor.execute {
             try {
                 closeInternal()
+                Thread.sleep(200)
+
                 val usbManager = getUsbManager()
-                val dev = findStm32CdcDevice(usbManager)
-                    ?: throw IllegalStateException("CDC устройство (0483:5740) не найдено")
+                var lastErr: Exception? = null
+                var opened = false
 
-                if (!usbManager.hasPermission(dev)) {
-                    throw SecurityException("Нет USB-разрешения для CDC устройства")
-                }
+                for (attempt in 1..8) {
+                    try {
+                        val dev = findStm32CdcDevice(usbManager)
+                            ?: throw IllegalStateException("CDC устройство не найдено на шине USB")
 
-                var commIntf: UsbInterface? = null
-                var bulkIntf: UsbInterface? = null
-                for (i in 0 until dev.interfaceCount) {
-                    val intf = dev.getInterface(i)
-                    if (intf.interfaceClass == UsbConstants.USB_CLASS_COMM && commIntf == null) {
-                        commIntf = intf
-                    } else if (intf.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA && bulkIntf == null) {
-                        bulkIntf = intf
+                        if (!usbManager.hasPermission(dev)) {
+                            throw SecurityException("Нет USB-разрешения для устройства ${dev.deviceName}")
+                        }
+
+                        var commIntf: UsbInterface? = null
+                        for (i in 0 until dev.interfaceCount) {
+                            val intf = dev.getInterface(i)
+                            if (!isDfuInterface(intf) &&
+                                intf.interfaceClass == UsbConstants.USB_CLASS_COMM &&
+                                commIntf == null
+                            ) {
+                                commIntf = intf
+                            }
+                        }
+
+                        val bulkPair = findCdcBulkInterface(dev)
+                            ?: throw IllegalStateException("Не найдены Bulk IN/OUT эндпоинты CDC")
+
+                        val targetBulk = bulkPair.first
+                        val inEp = bulkPair.second.first
+                        val outEp = bulkPair.second.second
+
+                        val conn = usbManager.openDevice(dev)
+                            ?: throw IllegalStateException("Не удалось открыть UsbDeviceConnection")
+
+                        if (commIntf != null && commIntf.id != targetBulk.id) {
+                            try {
+                                conn.claimInterface(commIntf, true)
+                            } catch (_: Exception) {
+                            }
+                        }
+                        if (!conn.claimInterface(targetBulk, true)) {
+                            if (commIntf != null && commIntf.id != targetBulk.id) {
+                                try {
+                                    conn.releaseInterface(commIntf)
+                                } catch (_: Exception) {
+                                }
+                            }
+                            conn.close()
+                            throw IllegalStateException("Не удалось захватить CDC интерфейс #${targetBulk.id}")
+                        }
+
+                        connection = conn
+                        ctrlInterface = commIntf
+                        dataInterface = targetBulk
+                        epIn = inEp
+                        epOut = outEp
+                        activeDeviceId = dev.deviceId
+
+                        try {
+                            sendControlLineStateInternal(conn, commIntf?.id ?: targetBulk.id, dtr = dtr, rts = false)
+                        } catch (_: Exception) {
+                        }
+
+                        val sessionId = sessionCounter.incrementAndGet()
+                        startReadLoop(sessionId, conn, inEp)
+                        opened = true
+                        break
+                    } catch (e: Exception) {
+                        lastErr = e
+                        closeInternal()
+                        Thread.sleep(250)
                     }
                 }
 
-                val targetBulk = bulkIntf ?: throw IllegalStateException("CDC Data интерфейс не найден")
-                var inEp: UsbEndpoint? = null
-                var outEp: UsbEndpoint? = null
-                for (j in 0 until targetBulk.endpointCount) {
-                    val ep = targetBulk.getEndpoint(j)
-                    if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                        if (ep.direction == UsbConstants.USB_DIR_IN && inEp == null) inEp = ep
-                        if (ep.direction == UsbConstants.USB_DIR_OUT && outEp == null) outEp = ep
-                    }
+                if (!opened) {
+                    throw lastErr ?: IllegalStateException("Не удалось открыть CDC соединение")
                 }
-                if (inEp == null || outEp == null) {
-                    throw IllegalStateException("Не найдены Bulk IN/OUT эндпоинты CDC")
-                }
-
-                val conn = usbManager.openDevice(dev)
-                    ?: throw IllegalStateException("Не удалось открыть UsbDeviceConnection")
-
-                if (commIntf != null) {
-                    conn.claimInterface(commIntf, true)
-                }
-                if (!conn.claimInterface(targetBulk, true)) {
-                    if (commIntf != null) conn.releaseInterface(commIntf)
-                    conn.close()
-                    throw IllegalStateException("Не удалось захватить CDC Data интерфейс #${targetBulk.id}")
-                }
-
-                connection = conn
-                ctrlInterface = commIntf
-                dataInterface = targetBulk
-                epIn = inEp
-                epOut = outEp
-                activeDeviceId = dev.deviceId
-
-                sendControlLineStateInternal(conn, commIntf?.id ?: 0, dtr = dtr, rts = false)
-                startReadLoop()
 
                 mainHandler.post { result.success(true) }
             } catch (e: Exception) {
@@ -317,7 +440,7 @@ class CdcManager(
         ioExecutor.execute {
             try {
                 val conn = connection ?: throw IllegalStateException("CDC соединение не открыто")
-                val ifaceId = ctrlInterface?.id ?: 0
+                val ifaceId = ctrlInterface?.id ?: dataInterface?.id ?: 0
                 sendControlLineStateInternal(conn, ifaceId, dtr = enabled, rts = false)
                 mainHandler.post { result.success(true) }
             } catch (e: Exception) {
@@ -354,9 +477,10 @@ class CdcManager(
             try {
                 val conn = connection ?: throw IllegalStateException("CDC соединение не открыто")
                 val out = epOut ?: throw IllegalStateException("Bulk OUT эндпоинт не найден")
+                val packetSize = out.maxPacketSize.takeIf { it > 0 } ?: 64
                 var offset = 0
                 while (offset < data.size) {
-                    val len = minOf(64, data.size - offset)
+                    val len = minOf(packetSize, data.size - offset)
                     val written = conn.bulkTransfer(out, data, offset, len, 1000)
                     if (written < 0) {
                         throw IllegalStateException("Сбой записи в CDC Bulk OUT (ret=$written)")
@@ -373,31 +497,47 @@ class CdcManager(
         }
     }
 
-    private fun startReadLoop() {
+    private fun startReadLoop(sessionId: Int, conn: UsbDeviceConnection, inEp: UsbEndpoint) {
         rxRunning.set(true)
         rxExecutor.execute {
-            val buf = ByteArray(64)
-            while (rxRunning.get()) {
-                val conn = connection
-                val inEp = epIn
-                if (conn == null || inEp == null) break
-                val read = try {
-                    conn.bulkTransfer(inEp, buf, buf.size, 200)
-                } catch (_: Exception) {
-                    -1
+            val bufSize = inEp.maxPacketSize.takeIf { it > 0 } ?: 64
+            val buf = ByteArray(bufSize)
+            try {
+                while (rxRunning.get() && sessionCounter.get() == sessionId) {
+                    val read = try {
+                        conn.bulkTransfer(inEp, buf, buf.size, 200)
+                    } catch (_: Exception) {
+                        -1
+                    }
+                    if (!rxRunning.get() || sessionCounter.get() != sessionId) break
+                    if (read > 0) {
+                        postRxBytes(buf.copyOfRange(0, read))
+                    } else if (read < -1) {
+                        break
+                    }
                 }
-                if (read > 0) {
-                    postRxBytes(buf.copyOfRange(0, read))
-                } else if (read < -1) {
-                    break
+            } finally {
+                if (sessionCounter.get() == sessionId) {
+                    rxRunning.set(false)
                 }
             }
-            rxRunning.set(false)
         }
     }
 
-    private fun closeInternal() {
+    @Synchronized
+    fun closeInternal() {
+        sessionCounter.incrementAndGet()
         rxRunning.set(false)
+
+        val oldRx = rxExecutor
+        rxExecutor = Executors.newSingleThreadExecutor()
+        oldRx.shutdown()
+        try {
+            oldRx.awaitTermination(350, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+
         val conn = connection
         val bulk = dataInterface
         val ctrl = ctrlInterface
@@ -414,7 +554,7 @@ class CdcManager(
             } catch (_: Exception) {
             }
             try {
-                if (ctrl != null) conn.releaseInterface(ctrl)
+                if (ctrl != null && ctrl.id != bulk?.id) conn.releaseInterface(ctrl)
             } catch (_: Exception) {
             }
             try {
