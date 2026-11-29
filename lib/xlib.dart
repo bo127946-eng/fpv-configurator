@@ -10,7 +10,7 @@ class SerialService {
 
   static bool isConnected = false;
   static bool isBusy = false;
-  static Map<String, dynamic>? activeDevice;
+  static Map? activeDevice;
   static StreamSubscription<dynamic>? _rxSubscription;
 
   static Future<void> _queue = Future.value();
@@ -65,12 +65,12 @@ class SerialService {
     }
   }
 
-  static Future?> findCdcDevice() async {
+  static Future findCdcDevice() async {
     final dynamic res = await _methodChannel
         .invokeMethod('findCdcDevice')
         .timeout(const Duration(seconds: 5));
     if (res is Map) {
-      return Map<String, dynamic>.from(res);
+      return Map.from(res);
     }
     return null;
   }
@@ -87,7 +87,7 @@ class SerialService {
       await _closeInternal(statusMessage: "Connecting CDC...");
 
       try {
-        Map<String, dynamic>? dev = await findCdcDevice();
+        Map? dev = await findCdcDevice();
         if (dev == null) {
           await Future.delayed(const Duration(milliseconds: 250));
           dev = await findCdcDevice();
@@ -320,13 +320,13 @@ class DfuService {
     });
   }
 
-  static Future?> findDfuDevice() async {
+  static Future findDfuDevice() async {
     _ensureInitialized();
     final dynamic res = await _channel
         .invokeMethod('findDfuDevice')
         .timeout(const Duration(seconds: 5));
     if (res is Map) {
-      return Map<String, dynamic>.from(res);
+      return Map.from(res);
     }
     return null;
   }
@@ -361,7 +361,7 @@ class DfuService {
       }
 
       onProgress?.call("Поиск STM32F401 в режиме DFU...", 0.02);
-      Map<String, dynamic>? dev = await findDfuDevice();
+      Map? dev = await findDfuDevice();
       if (dev == null) {
         await Future.delayed(const Duration(milliseconds: 300));
         dev = await findDfuDevice();
@@ -1885,7 +1885,7 @@ class RtxLinkCalculatorCard extends StatelessWidget {
 class DipoleAntennaBlock extends StatelessWidget {
   final bool hasProtectiveSleeve;
   final double sleeveThicknessMm, dipoleTubeDiameterMm, dipoleTopWireSqMm;
-  final Map<String, dynamic> antResults;
+  final Map antResults;
   final ValueChanged<bool> onSleeveToggle;
   final ValueChanged<double> onSleeveThickChanged,
       onTubeDiamChanged,
@@ -2044,7 +2044,7 @@ class DipoleAntennaBlock extends StatelessWidget {
 
 class KharchenkoAntennaBlock extends StatelessWidget {
   final double kharchenkoWireSqMm;
-  final Map<String, dynamic> antResults;
+  final Map antResults;
   final ValueChanged<double> onKharcChanged;
   final ValueChanged<double>? onKharcChangeEnd;
 
