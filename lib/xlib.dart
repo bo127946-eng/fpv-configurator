@@ -93,11 +93,11 @@ class SerialService {
       try {
         Map<String, dynamic>? dev = await findCdcDevice();
         if (dev == null) {
-          await Future.delayed(const Duration(milliseconds: 200));
+          await Future.delayed(const Duration(milliseconds: 250));
           dev = await findCdcDevice();
         }
         if (dev == null) {
-          lastResponse = "CDC device (0483:5740) not found";
+          lastResponse = "CDC device not found";
           appendLog(">> ERROR: CDC device not found\n");
           return false;
         }
@@ -110,6 +110,7 @@ class SerialService {
             appendLog(">> ERROR: USB CDC permission denied\n");
             return false;
           }
+          await Future.delayed(const Duration(milliseconds: 250));
           dev = await findCdcDevice() ?? dev;
         }
 
@@ -152,12 +153,12 @@ class SerialService {
       },
       onError: (Object error) {
         appendLog(">> CDC RX ERROR: $error\n");
-        unawaited(disconnect());
+        unawaited(forceReleaseForDfu());
       },
       onDone: () {
         if (isConnected) {
           appendLog(">> CDC RX STREAM CLOSED\n");
-          unawaited(disconnect());
+          unawaited(forceReleaseForDfu());
         }
       },
       cancelOnError: true,
@@ -256,6 +257,28 @@ class SerialService {
     _notifyTelemetry();
   }
 
+  static Future<void> forceReleaseForDfu() async {
+    final sub = _rxSubscription;
+    _rxSubscription = null;
+    activeDevice = null;
+    isConnected = false;
+
+    if (sub != null) {
+      try {
+        await sub.cancel();
+      } catch (_) {}
+    }
+
+    try {
+      await _methodChannel
+          .invokeMethod('closeCdc')
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {}
+
+    lastResponse = "CDC released for DFU";
+    _notifyTelemetry();
+  }
+
   static Future<void> disconnect() {
     return _enqueue<void>(() async {
       await _closeInternal(statusMessage: "CDC Disconnected");
@@ -340,20 +363,16 @@ class DfuService {
     try {
       if (SerialService.isConnected || SerialService.activeDevice != null) {
         onProgress?.call("Освобождение CDC перед DFU...", 0.01);
-        try {
-          if (SerialService.isConnected) {
-            await SerialService.sendCommand("stop")
-                .timeout(const Duration(milliseconds: 400));
-          }
-        } catch (_) {}
-        try {
-          await SerialService.disconnect().timeout(const Duration(seconds: 3));
-        } catch (_) {}
+        await SerialService.forceReleaseForDfu();
         await Future.delayed(const Duration(milliseconds: 250));
       }
 
       onProgress?.call("Поиск STM32F401 в режиме DFU...", 0.02);
-      final Map<String, dynamic>? dev = await findDfuDevice();
+      Map<String, dynamic>? dev = await findDfuDevice();
+      if (dev == null) {
+        await Future.delayed(const Duration(milliseconds: 300));
+        dev = await findDfuDevice();
+      }
       if (dev == null) {
         throw Exception(
           "DFU-устройство не найдено.\nПереведите F401 в DFU (BOOT0=1 + RESET).",
@@ -366,7 +385,7 @@ class DfuService {
         throw Exception("Доступ к USB DFU не предоставлен.");
       }
 
-      await Future.delayed(const Duration(milliseconds: 250));
+      await Future.delayed(const Duration(milliseconds: 300));
 
       onProgress?.call("Разрешение получено. Чтение $assetPath...", 0.08);
       Uint8List firmware = bytes ?? Uint8List(0);
