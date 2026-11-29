@@ -2,68 +2,111 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
 
-class XlibClient {
-  static const MethodChannel channel = MethodChannel('fc401/xlib_dfu_hid');
+class XlibBridge {
+  static const MethodChannel dfuChannel = MethodChannel('xfire/dfu');
+  static const MethodChannel hidChannel = MethodChannel('xfire/hid');
+  static const EventChannel hidRxChannel = EventChannel('xfire/hid_rx');
 
-  static Future scanAllHid() async {
+  static StreamSubscription? _rxSub;
+
+  static Future diagDfu() async {
     try {
-      final res = await channel.invokeMethod('scanAllHid');
-      if (res == null) {
-        return [];
+      final dev = await dfuChannel.invokeMethod('findDfuDevice');
+      if (dev == null) {
+        return 'DFU device not found';
       }
-      return res;
+      final perm = await dfuChannel.invokeMethod('requestDfuPermission');
+      if (perm != true) {
+        return 'DFU found: $dev | permission: false';
+      }
+      final detail = await dfuChannel.invokeMethod('diagDfu');
+      return detail == null ? 'DFU diag null' : detail.toString();
     } on PlatformException catch (e) {
-      return ['HID error: ${e.code} - ${e.message ?? ""}'];
+      return 'DFU diag error [${e.code}]: ${e.message ?? ""}';
     } catch (e) {
-      return ['HID exception: $e'];
+      return 'DFU diag exception: $e';
     }
   }
 
-  static Future checkDfu() async {
+  static Future diagAllHid({Function? onRx}) async {
     try {
-      final res = await channel.invokeMethod('checkDfu');
-      if (res == null) {
-        return 'DFU: null';
+      final all = await hidChannel.invokeMethod('scanAllHid');
+      final list = all is List ? all : [];
+      final xfireDev = await hidChannel.invokeMethod('findHidDevice');
+      if (xfireDev != null) {
+        final granted = await hidChannel.invokeMethod('requestHidPermission');
+        if (granted == true) {
+          await hidChannel.invokeMethod('connectHid');
+          await _rxSub?.cancel();
+          _rxSub = hidRxChannel.receiveBroadcastStream().listen(
+            (event) {
+              if (onRx != null && event != null) {
+                onRx('HID RX: $event');
+              }
+            },
+            onError: (err) {
+              if (onRx != null) {
+                onRx('HID RX error: $err');
+              }
+            },
+          );
+        }
       }
-      return res.toString();
+      return list;
     } on PlatformException catch (e) {
-      return 'DFU error: ${e.code} - ${e.message ?? ""}';
+      return ['HID diag error [${e.code}]: ${e.message ?? ""}'];
     } catch (e) {
-      return 'DFU exception: $e';
+      return ['HID diag exception: $e'];
+    }
+  }
+
+  static Future disconnectHid() async {
+    try {
+      await _rxSub?.cancel();
+      _rxSub = null;
+      return await hidChannel.invokeMethod('disconnectHid');
+    } on PlatformException catch (e) {
+      return 'HID disconnect error [${e.code}]: ${e.message ?? ""}';
+    } catch (e) {
+      return 'HID disconnect exception: $e';
     }
   }
 
   static Future flashFc401(
-    Uint8List firmwareBytes, {
+    Uint8List firmware, {
     int startAddress = 0x08000000,
-    Function? onStatus,
+    Function? onProgress,
   }) async {
+    dfuChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onDfuProgress' && onProgress != null) {
+        final args = call.arguments;
+        if (args is Map) {
+          final st = args['status'] ?? '';
+          final pr = args['progress'] ?? 0;
+          onProgress('DFU [$pr]: $st');
+        }
+      }
+      return null;
+    });
+
     try {
-      if (onStatus != null) {
-        onStatus('Flashing fc401.bin (${firmwareBytes.length} bytes) at 0x${startAddress.toRadixString(16)}');
-      }
-      final res = await channel.invokeMethod('flashFc401', {
-        'bytes': firmwareBytes,
-        'address': startAddress,
-        'name': 'fc401.bin',
+      final res = await dfuChannel.invokeMethod('flashF411', {
+        'firmware': firmware,
+        'startAddress': startAddress,
       });
-      final resultText = res == null ? 'DFU flash OK' : res.toString();
-      if (onStatus != null) {
-        onStatus(resultText);
-      }
-      return resultText;
+      return res;
     } on PlatformException catch (e) {
-      final errText = 'DFU flash error [${e.code}]: ${e.message ?? ""}';
-      if (onStatus != null) {
-        onStatus(errText);
+      if (onProgress != null) {
+        onProgress('Flash error [${e.code}]: ${e.message ?? ""}');
       }
-      return errText;
+      return false;
     } catch (e) {
-      final errText = 'DFU flash exception: $e';
-      if (onStatus != null) {
-        onStatus(errText);
+      if (onProgress != null) {
+        onProgress('Flash exception: $e');
       }
-      return errText;
+      return false;
+    } finally {
+      dfuChannel.setMethodCallHandler(null);
     }
   }
 }
