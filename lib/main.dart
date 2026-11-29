@@ -1,115 +1,145 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'xlib.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const XlibFc401App());
+  runApp(const XfireDfuHidApp());
 }
 
-class XlibFc401App extends StatelessWidget {
-  const XlibFc401App({super.key});
+class XfireDfuHidApp extends StatelessWidget {
+  const XfireDfuHidApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'FC401 XLIB DFU HID',
+      title: 'XFire DFU and HID',
       theme: ThemeData.dark(useMaterial3: true),
-      home: const XlibHomeScreen(),
+      home: const DfuHidScreen(),
     );
   }
 }
 
-class XlibHomeScreen extends StatefulWidget {
-  const XlibHomeScreen({super.key});
+class DfuHidScreen extends StatefulWidget {
+  const DfuHidScreen({super.key});
 
   @override
   State createState() {
-    return _XlibHomeScreenState();
+    return _DfuHidScreenState();
   }
 }
 
-class _XlibHomeScreenState extends State {
-  bool running = false;
-  String dfuReport = 'DFU: not run';
-  List hidList = [];
-  List logLines = [];
-  String firmwarePath = '/sdcard/Download/fc401.bin';
+class _DfuHidScreenState extends State {
+  bool busy = false;
+  String dfuInfo = 'DFU: idle';
+  List hidDevices = [];
+  String binPath = '/sdcard/Download/fc401.bin';
+  List logs = [];
 
-  void addLog(String msg) {
+  void logLine(String text) {
     setState(() {
-      final stamp = DateTime.now().toIso8601String().substring(11, 19);
-      logLines.add('[$stamp] $msg');
+      final t = DateTime.now().toIso8601String().substring(11, 19);
+      logs.add('[$t] $text');
     });
   }
 
-  Future onDfuDiag() async {
+  Future runDfuDiag() async {
     setState(() {
-      running = true;
+      busy = true;
     });
-    addLog('DFU diag start');
-    final out = await XlibClient.checkDfu();
+    logLine('DFU diag start');
+    final res = await XlibBridge.diagDfu();
     setState(() {
-      dfuReport = out;
-      running = false;
+      dfuInfo = res.toString();
+      busy = false;
     });
-    addLog(out);
+    logLine(dfuInfo);
   }
 
-  Future onHidDiag() async {
+  Future runHidDiag() async {
     setState(() {
-      running = true;
+      busy = true;
     });
-    addLog('HID scan start');
-    final found = await XlibClient.scanAllHid();
+    logLine('HID diag start');
+    final res = await XlibBridge.diagAllHid(onRx: logLine);
+    final list = res is List ? res : [res.toString()];
     setState(() {
-      hidList = found is List ? found : [found.toString()];
-      running = false;
+      hidDevices = list;
+      busy = false;
     });
-    addLog('HID items: ${hidList.length}');
+    logLine('HID devices count: ${list.length}');
+    for (final item in list) {
+      logLine('HID: $item');
+    }
   }
 
-  Future onFlashFc401() async {
+  Future runHidDisconnect() async {
     setState(() {
-      running = true;
+      busy = true;
+    });
+    final res = await XlibBridge.disconnectHid();
+    setState(() {
+      busy = false;
+    });
+    logLine('HID disconnect: $res');
+  }
+
+  Future runFlashFc401() async {
+    setState(() {
+      busy = true;
     });
     try {
-      final f = File(firmwarePath);
+      final f = File(binPath);
       if (!await f.exists()) {
-        addLog('Missing file: $firmwarePath');
+        logLine('File not found: $binPath');
         setState(() {
-          running = false;
+          busy = false;
         });
         return;
       }
-      final Uint8List data = await f.readAsBytes();
-      if (data.isEmpty) {
-        addLog('Empty file: $firmwarePath');
+      final Uint8List bytes = await f.readAsBytes();
+      if (bytes.isEmpty) {
+        logLine('File empty: $binPath');
         setState(() {
-          running = false;
+          busy = false;
         });
         return;
       }
-      await XlibClient.flashFc401(
-        data,
+      logLine('Flashing fc401.bin (${bytes.length} bytes) at 0x08000000');
+      final ok = await XlibBridge.flashFc401(
+        bytes,
         startAddress: 0x08000000,
-        onStatus: addLog,
+        onProgress: logLine,
       );
+      logLine('Flash result: $ok');
     } catch (e) {
-      addLog('File error: $e');
+      logLine('Flash error: $e');
     } finally {
       setState(() {
-        running = false;
+        busy = false;
       });
     }
+  }
+
+  Future copyLogs() async {
+    final fullText = logs.join('\n');
+    await Clipboard.setData(ClipboardData(text: fullText));
+    logLine('Logs copied to clipboard (${logs.length} lines)');
+  }
+
+  @override
+  void dispose() {
+    XlibBridge.disconnectHid();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('FC401 DFU and HID'),
+        title: const Text('DFU and HID Diag'),
       ),
       body: Padding(
         padding: const EdgeInsets.all(12),
@@ -117,13 +147,13 @@ class _XlibHomeScreenState extends State {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextField(
-              controller: TextEditingController(text: firmwarePath),
+              controller: TextEditingController(text: binPath),
               decoration: const InputDecoration(
-                labelText: 'fc401.bin path',
+                labelText: 'Path to fc401.bin',
                 border: OutlineInputBorder(),
               ),
               onChanged: (v) {
-                firmwarePath = v.trim();
+                binPath = v.trim();
               },
             ),
             const SizedBox(height: 10),
@@ -132,16 +162,24 @@ class _XlibHomeScreenState extends State {
               runSpacing: 8,
               children: [
                 ElevatedButton(
-                  onPressed: running ? null : onDfuDiag,
+                  onPressed: busy ? null : runDfuDiag,
                   child: const Text('DFU Diag'),
                 ),
                 ElevatedButton(
-                  onPressed: running ? null : onHidDiag,
+                  onPressed: busy ? null : runHidDiag,
                   child: const Text('HID Diag'),
                 ),
                 ElevatedButton(
-                  onPressed: running ? null : onFlashFc401,
+                  onPressed: busy ? null : runHidDisconnect,
+                  child: const Text('HID Stop'),
+                ),
+                ElevatedButton(
+                  onPressed: busy ? null : runFlashFc401,
                   child: const Text('Flash fc401.bin'),
+                ),
+                ElevatedButton(
+                  onPressed: logs.isEmpty ? null : copyLogs,
+                  child: const Text('Copy Log'),
                 ),
               ],
             ),
@@ -149,17 +187,20 @@ class _XlibHomeScreenState extends State {
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(10),
-                child: Text(dfuReport),
+                child: Text(dfuInfo),
               ),
             ),
-            const SizedBox(height: 8),
-            const Text('All HID Devices:'),
+            const SizedBox(height: 6),
+            Text('HID Devices (${hidDevices.length}):'),
             SizedBox(
-              height: 110,
+              height: 95,
               child: ListView.builder(
-                itemCount: hidList.length,
+                itemCount: hidDevices.length,
                 itemBuilder: (ctx, i) {
-                  return Text('- ${hidList[i]}');
+                  return Text(
+                    '- ${hidDevices[i]}',
+                    style: const TextStyle(fontSize: 12),
+                  );
                 },
               ),
             ),
@@ -167,10 +208,10 @@ class _XlibHomeScreenState extends State {
             const Text('Logs:'),
             Expanded(
               child: ListView.builder(
-                itemCount: logLines.length,
+                itemCount: logs.length,
                 itemBuilder: (ctx, i) {
                   return Text(
-                    logLines[i],
+                    logs[i],
                     style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                   );
                 },
