@@ -15,8 +15,14 @@ class XlibBridge {
       if (dev == null) {
         return 'DFU device not found';
       }
-      final perm = await dfuChannel.invokeMethod('requestDfuPermission');
-      if (perm != true) {
+      var perm = false;
+      if (dev is Map && dev['hasPermission'] == true) {
+        perm = true;
+      } else {
+        final req = await dfuChannel.invokeMethod('requestDfuPermission');
+        perm = req == true;
+      }
+      if (!perm) {
         return 'DFU found: $dev | permission: false';
       }
       final detail = await dfuChannel.invokeMethod('diagDfu');
@@ -34,8 +40,14 @@ class XlibBridge {
       final list = all is List ? all : [];
       final xfireDev = await hidChannel.invokeMethod('findHidDevice');
       if (xfireDev != null) {
-        final granted = await hidChannel.invokeMethod('requestHidPermission');
-        if (granted == true) {
+        var granted = false;
+        if (xfireDev is Map && xfireDev['hasPermission'] == true) {
+          granted = true;
+        } else {
+          final req = await hidChannel.invokeMethod('requestHidPermission');
+          granted = req == true;
+        }
+        if (granted) {
           await hidChannel.invokeMethod('connectHid');
           await _rxSub?.cancel();
           _rxSub = hidRxChannel.receiveBroadcastStream().listen(
