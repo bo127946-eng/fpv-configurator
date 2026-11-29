@@ -103,10 +103,11 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
             ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "findDfuDevice" -> handleFindDfuDevice(result)
+                    "diagDfu" -> handleDiagDfu(result)
                     "requestDfuPermission" -> handleRequestUsbPermission(
                         action = ACTION_DFU_PERMISSION,
                         deviceProvider = { mgr -> findStm32DfuDevice(mgr) },
-                        onGranted = { postDfuProgress("USB-разрешение получено, стабилизация шины...", 0.06) },
+                        onGranted = { postDfuProgress("USB permission granted", 0.06) },
                         result = result
                     )
                     "flashF411" -> {
@@ -114,7 +115,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                         val firmware = args?.get("firmware") as? ByteArray
                         val startAddress = (args?.get("startAddress") as? Number)?.toInt() ?: FLASH_START_ADDR
                         if (firmware == null || firmware.isEmpty()) {
-                            result.error("INVALID_ARGS", "Пустой буфер прошивки (firmware)", null)
+                            result.error("INVALID_ARGS", "Empty firmware buffer", null)
                         } else {
                             handleFlashF411(firmware, startAddress, result)
                         }
@@ -128,6 +129,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
             ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "findHidDevice" -> handleFindHidDevice(result)
+                    "scanAllHid" -> handleScanAllHid(result)
                     "requestHidPermission" -> handleRequestUsbPermission(
                         action = ACTION_HID_PERMISSION,
                         deviceProvider = { mgr -> findXfireHidDevice(mgr) },
@@ -140,7 +142,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                         val args = call.arguments as? Map<*, *>
                         val data = args?.get("data") as? ByteArray
                         if (data == null || data.isEmpty()) {
-                            result.error("INVALID_ARGS", "Пустой пакет HID (data)", null)
+                            result.error("INVALID_ARGS", "Empty HID report data", null)
                         } else {
                             handleSendReport(data, result)
                         }
@@ -180,23 +182,25 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
         }
     }
 
-    // ==================== Поиск устройств ====================
-
     private fun findStm32DfuDevice(usbManager: UsbManager): UsbDevice? {
         val list = usbManager.deviceList.values
         list.firstOrNull { it.vendorId == STM32_VID && it.productId == STM32_DFU_PID }?.let {
             return it
         }
         return list.firstOrNull { dev ->
-            for (i in 0 until dev.interfaceCount) {
+            var found = false
+            var i = 0
+            while (i in 0 until dev.interfaceCount) {
                 val intf = dev.getInterface(i)
                 if (intf.interfaceClass == UsbConstants.USB_CLASS_APP_SPEC &&
                     intf.interfaceSubclass == 0x01
                 ) {
-                    return@firstOrNull true
+                    found = true
+                    break
                 }
+                i++
             }
-            false
+            found
         }
     }
 
@@ -206,12 +210,139 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
             return it
         }
         return list.firstOrNull { dev ->
-            for (i in 0 until dev.interfaceCount) {
+            var found = false
+            var i = 0
+            while (i in 0 until dev.interfaceCount) {
                 if (dev.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_HID) {
-                    return@firstOrNull true
+                    found = true
+                    break
+                }
+                i++
+            }
+            found
+        }
+    }
+
+    private fun isHidDevice(dev: UsbDevice): Boolean {
+        var i = 0
+        while (i in 0 until dev.interfaceCount) {
+            if (dev.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_HID) {
+                return true
+            }
+            i++
+        }
+        return false
+    }
+
+    private fun handleScanAllHid(result: MethodChannel.Result) {
+        hidIoExecutor.execute {
+            try {
+                val usbManager = getUsbManager()
+                val items = mutableListOf<String>()
+                for (dev in usbManager.deviceList.values) {
+                    val hidFlag = isHidDevice(dev)
+                    val vidHex = "0x" + dev.vendorId.toString(16).uppercase()
+                    val pidHex = "0x" + dev.productId.toString(16).uppercase()
+                    val prod = dev.productName ?: "Unknown"
+                    val perm = usbManager.hasPermission(dev)
+                    val epSummary = buildEndpointSummary(dev)
+                    items.add(
+                        "id=${dev.deviceId} vid=$vidHex pid=$pidHex name=\"$prod\" hid=$hidFlag perm=$perm ep=[$epSummary]"
+                    )
+                }
+                mainHandler.post { result.success(items) }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    result.error("HID_SCAN_ERROR", e.message ?: "HID scan failed", null)
                 }
             }
-            false
+        }
+    }
+
+    private fun buildEndpointSummary(dev: UsbDevice): String {
+        val parts = mutableListOf<String>()
+        var i = 0
+        while (i in 0 until dev.interfaceCount) {
+            val intf = dev.getInterface(i)
+            var j = 0
+            while (j in 0 until intf.endpointCount) {
+                val ep = intf.getEndpoint(j)
+                val dir = if (ep.direction == UsbConstants.USB_DIR_IN) "IN" else "OUT"
+                parts.add("if=${intf.id}:ep=${ep.address}:$dir:t=${ep.type}:mps=${ep.maxPacketSize}")
+                j++
+            }
+            i++
+        }
+        return parts.joinToString("; ")
+    }
+
+    private fun handleDiagDfu(result: MethodChannel.Result) {
+        dfuExecutor.execute {
+            var conn: UsbDeviceConnection? = null
+            var claimed: UsbInterface? = null
+            try {
+                val usbManager = getUsbManager()
+                val dev = findStm32DfuDevice(usbManager)
+                if (dev == null) {
+                    mainHandler.post { result.success("DFU not found (VID 0x0483 PID 0xDF11)") }
+                    return@execute
+                }
+                val perm = usbManager.hasPermission(dev)
+                val vidHex = "0x" + dev.vendorId.toString(16).uppercase()
+                val pidHex = "0x" + dev.productId.toString(16).uppercase()
+                if (!perm) {
+                    mainHandler.post {
+                        result.success("DFU found id=${dev.deviceId} vid=$vidHex pid=$pidHex perm=false")
+                    }
+                    return@execute
+                }
+
+                var dfuIntf: UsbInterface? = null
+                var i = 0
+                while (i in 0 until dev.interfaceCount) {
+                    val candidate = dev.getInterface(i)
+                    if (candidate.interfaceClass == UsbConstants.USB_CLASS_APP_SPEC &&
+                        candidate.interfaceSubclass == 0x01
+                    ) {
+                        dfuIntf = candidate
+                        break
+                    }
+                    i++
+                }
+                val targetIntf = dfuIntf ?: dev.getInterface(0)
+                conn = usbManager.openDevice(dev)
+                if (conn == null) {
+                    mainHandler.post {
+                        result.success("DFU found id=${dev.deviceId} vid=$vidHex pid=$pidHex openDevice=null")
+                    }
+                    return@execute
+                }
+                val okClaim = conn.claimInterface(targetIntf, true)
+                if (okClaim) {
+                    claimed = targetIntf
+                }
+                val st = getDfuStatus(conn, targetIntf.id, timeoutMs = 1500)
+                mainHandler.post {
+                    result.success(
+                        "DFU OK id=${dev.deviceId} vid=$vidHex pid=$pidHex if=${targetIntf.id} claimed=$okClaim status=${st.status} state=${st.state} poll=${st.pollTimeoutMs}ms"
+                    )
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    result.success("DFU diag error: ${e.message ?: e.javaClass.simpleName}")
+                }
+            } finally {
+                try {
+                    if (conn != null && claimed != null) {
+                        conn.releaseInterface(claimed)
+                    }
+                } catch (_: Exception) {
+                }
+                try {
+                    conn?.close()
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -224,7 +355,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                     mapOf(
                         "deviceId" to it.deviceId,
                         "deviceName" to it.deviceName,
-                        "productName" to (it.productName ?: "STM32F411 DFU"),
+                        "productName" to (it.productName ?: "STM32F401 DFU"),
                         "vendorId" to it.vendorId,
                         "productId" to it.productId,
                         "hasPermission" to usbManager.hasPermission(it)
@@ -233,7 +364,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                 mainHandler.post { result.success(map) }
             } catch (e: Exception) {
                 mainHandler.post {
-                    result.error("FIND_ERROR", "Ошибка поиска DFU устройства: ${e.message}", null)
+                    result.error("FIND_ERROR", "DFU find error: ${e.message}", null)
                 }
             }
         }
@@ -259,13 +390,11 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                 mainHandler.post { result.success(map) }
             } catch (e: Exception) {
                 mainHandler.post {
-                    result.error("FIND_ERROR", "Ошибка поиска HID устройства: ${e.message}", null)
+                    result.error("FIND_ERROR", "HID find error: ${e.message}", null)
                 }
             }
         }
     }
-
-    // ==================== USB Permissions ====================
 
     private fun cleanupPermissionReceiver() {
         permissionTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -300,7 +429,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
             }
 
             if (pendingPermissionResult != null) {
-                result.error("PERMISSION_BUSY", "Запрос USB-разрешения уже выполняется", null)
+                result.error("PERMISSION_BUSY", "USB permission request in progress", null)
                 return@post
             }
 
@@ -354,8 +483,6 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
         }
     }
 
-    // ==================== DFU (STM32F411) ====================
-
     private fun handleFlashF411(firmware: ByteArray, startAddress: Int, result: MethodChannel.Result) {
         dfuExecutor.execute {
             var connection: UsbDeviceConnection? = null
@@ -363,15 +490,16 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
             try {
                 val usbManager = getUsbManager()
                 val device = findStm32DfuDevice(usbManager)
-                    ?: throw IllegalStateException("STM32F411 в режиме DFU не найден")
+                    ?: throw IllegalStateException("STM32 DFU device not found")
 
                 if (!usbManager.hasPermission(device)) {
-                    throw SecurityException("Нет USB-разрешения для DFU устройства")
+                    throw SecurityException("No USB permission for DFU device")
                 }
 
-                postDfuProgress("Открытие USB соединения с STM32F411 DFU...", 0.12)
+                postDfuProgress("Opening DFU connection...", 0.12)
                 var dfuInterface: UsbInterface? = null
-                for (i in 0 until device.interfaceCount) {
+                var i = 0
+                while (i in 0 until device.interfaceCount) {
                     val candidate = device.getInterface(i)
                     if (candidate.interfaceClass == UsbConstants.USB_CLASS_APP_SPEC &&
                         candidate.interfaceSubclass == 0x01
@@ -379,16 +507,17 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                         dfuInterface = candidate
                         break
                     }
+                    i++
                 }
                 val targetInterface = dfuInterface ?: device.getInterface(0)
-                    ?: throw IllegalStateException("DFU интерфейс не найден")
+                    ?: throw IllegalStateException("DFU interface not found")
 
                 val conn = usbManager.openDevice(device)
-                    ?: throw IllegalStateException("Не удалось открыть UsbDeviceConnection")
+                    ?: throw IllegalStateException("Failed to open UsbDeviceConnection")
                 connection = conn
 
                 if (!conn.claimInterface(targetInterface, true)) {
-                    throw IllegalStateException("Не удалось захватить DFU интерфейс #${targetInterface.id}")
+                    throw IllegalStateException("Failed to claim DFU interface #${targetInterface.id}")
                 }
                 claimedInterface = targetInterface
                 val interfaceId = targetInterface.id
@@ -397,46 +526,53 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 
                 var status = getDfuStatus(conn, interfaceId, timeoutMs = 2000)
                 if (status.state == STATE_DFU_ERROR) {
-                    postDfuProgress("DFU_CLRSTATUS: сброс ошибки DFU...", 0.14)
+                    postDfuProgress("DFU_CLRSTATUS...", 0.14)
                     clearDfuStatus(conn, interfaceId)
                     Thread.sleep(100)
                     status = getDfuStatus(conn, interfaceId, timeoutMs = 2000)
                 }
                 if (status.state == STATE_APP_IDLE) {
-                    postDfuProgress("DFU_DETACH: перевод в DFU_IDLE...", 0.15)
+                    postDfuProgress("DFU_DETACH...", 0.15)
                     detachApp(conn, interfaceId)
                     Thread.sleep(300)
                     getDfuStatus(conn, interfaceId, timeoutMs = 2000)
                 }
 
                 val sectorsToErase = getF411SectorsForRange(startAddress, firmware.size)
-                val totalSectors = sectorsToErase.size.coerceAtLeast(1)
+                val totalSectors = if (sectorsToErase.isEmpty()) 1 else sectorsToErase.size
 
-                for ((idx, sectorAddr) in sectorsToErase.withIndex()) {
+                var idx = 0
+                while (idx in 0 until sectorsToErase.size) {
+                    val sectorAddr = sectorsToErase[idx]
                     val eraseProgress = 0.16 + (0.24 * (idx.toDouble() / totalSectors.toDouble()))
+                    val addrHex = "0x" + sectorAddr.toUInt().toString(16).uppercase()
                     postDfuProgress(
-                        "DFU_ERASE: стирание сектора 0x${sectorAddr.toUInt().toString(16).uppercase()} (${idx + 1}/$totalSectors)...",
+                        "DFU_ERASE sector $addrHex (${idx + 1} of $totalSectors)",
                         eraseProgress
                     )
                     eraseSector(conn, interfaceId, sectorAddr)
                     waitUntilDfuReady(conn, interfaceId, extraWaitMs = 900, maxWaitMs = 8000)
+                    idx++
                 }
 
-                postDfuProgress("DFU_DNLOAD: установка адреса 0x${startAddress.toUInt().toString(16).uppercase()}...", 0.41)
+                val startHex = "0x" + startAddress.toUInt().toString(16).uppercase()
+                postDfuProgress("DFU_DNLOAD set address $startHex", 0.41)
                 setAddressPointer(conn, interfaceId, startAddress)
                 waitUntilDfuReady(conn, interfaceId, extraWaitMs = 60, maxWaitMs = 3000)
 
-                val totalBlocks = ((firmware.size + DFU_XFER_SIZE - 1) / DFU_XFER_SIZE).coerceAtLeast(1)
+                val rawBlocks = (firmware.size + DFU_XFER_SIZE - 1) / DFU_XFER_SIZE
+                val totalBlocks = if (rawBlocks <= 0) 1 else rawBlocks
                 var offset = 0
                 var blockIndex = 0
                 while (offset < firmware.size) {
-                    val chunkSize = minOf(DFU_XFER_SIZE, firmware.size - offset)
+                    val rem = firmware.size - offset
+                    val chunkSize = if (DFU_XFER_SIZE < rem) DFU_XFER_SIZE else rem
                     val chunk = firmware.copyOfRange(offset, offset + chunkSize)
                     val wBlockNum = blockIndex + 2
 
                     val writeProgress = 0.42 + (0.50 * ((blockIndex + 1).toDouble() / totalBlocks.toDouble()))
                     postDfuProgress(
-                        "DFU_DNLOAD: запись блока ${blockIndex + 1}/$totalBlocks ($chunkSize Б)...",
+                        "DFU_DNLOAD block ${blockIndex + 1} of $totalBlocks ($chunkSize B)",
                         writeProgress
                     )
 
@@ -447,24 +583,24 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                     blockIndex++
                 }
 
-                postDfuProgress("DFU_MANIFEST: завершение записи и запуск прошивки...", 0.94)
+                postDfuProgress("DFU_MANIFEST finalize...", 0.94)
                 dnloadBlock(conn, interfaceId, 2, ByteArray(0))
                 try {
                     getDfuStatus(conn, interfaceId, timeoutMs = 2000)
                 } catch (_: Exception) {
                 }
 
-                postDfuProgress("DFU_MANIFEST: перезагрузка STM32F411...", 0.98)
+                postDfuProgress("DFU_MANIFEST reboot...", 0.98)
                 try {
                     Thread.sleep(250)
                 } catch (_: Exception) {
                 }
 
-                postDfuProgress("Прошивка STM32F411 успешно завершена!", 1.0)
+                postDfuProgress("fc401.bin flash complete", 1.0)
                 mainHandler.post { result.success(true) }
             } catch (e: Exception) {
                 val msg = e.message ?: e.javaClass.simpleName
-                postDfuProgress("Ошибка DFU: $msg", 0.0)
+                postDfuProgress("DFU error: $msg", 0.0)
                 mainHandler.post {
                     result.error("DFU_ERROR", msg, null)
                 }
@@ -484,20 +620,25 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
     }
 
     private fun getF411SectorsForRange(startAddr: Int, length: Int): List<Int> {
-        val endAddr = startAddr.toLong() + length.coerceAtLeast(1).toLong() - 1L
-        val sectorMap = listOf(
-            0x08000000L to 0x08003FFFL, // Sector 0: 16 KB
-            0x08004000L to 0x08007FFFL, // Sector 1: 16 KB
-            0x08008000L to 0x0800BFFFL, // Sector 2: 16 KB
-            0x0800C000L to 0x0800FFFFL, // Sector 3: 16 KB
-            0x08010000L to 0x0801FFFFL, // Sector 4: 64 KB
-            0x08020000L to 0x0803FFFFL, // Sector 5: 128 KB
-            0x08040000L to 0x0805FFFFL, // Sector 6: 128 KB
-            0x08060000L to 0x0807FFFFL  // Sector 7: 128 KB
+        val effLen = if (length <= 0) 1L else length.toLong()
+        val endAddr = startAddr.toLong() + effLen - 1L
+        val sStart = startAddr.toLong()
+        val ranges = listOf(
+            Pair(0x08000000L, 0x08003FFFL),
+            Pair(0x08004000L, 0x08007FFFL),
+            Pair(0x08008000L, 0x0800BFFFL),
+            Pair(0x0800C000L, 0x0800FFFFL),
+            Pair(0x08010000L, 0x0801FFFFL),
+            Pair(0x08020000L, 0x0803FFFFL),
+            Pair(0x08040000L, 0x0805FFFFL),
+            Pair(0x08060000L, 0x0807FFFFL)
         )
-        val matched = sectorMap
-            .filter { (sStart, sEnd) -> endAddr >= sStart && startAddr.toLong() <= sEnd }
-            .map { it.first.toInt() }
+        val matched = mutableListOf<Int>()
+        for (pair in ranges) {
+            if (endAddr >= pair.first && sStart <= pair.second) {
+                matched.add(pair.first.toInt())
+            }
+        }
         return if (matched.isEmpty()) listOf(0x08000000) else matched
     }
 
@@ -511,7 +652,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
             0,
             1000
         )
-        if (sent < 0) throw IllegalStateException("Сбой DFU_DETACH ($sent)")
+        if (sent < 0) throw IllegalStateException("DFU_DETACH failed ($sent)")
     }
 
     private fun clearDfuStatus(conn: UsbDeviceConnection, interfaceId: Int) {
@@ -524,7 +665,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
             0,
             1000
         )
-        if (sent < 0) throw IllegalStateException("Сбой DFU_CLRSTATUS ($sent)")
+        if (sent < 0) throw IllegalStateException("DFU_CLRSTATUS failed ($sent)")
     }
 
     private fun getDfuStatus(conn: UsbDeviceConnection, interfaceId: Int, timeoutMs: Int = 1500): DfuStatus {
@@ -539,7 +680,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
             timeoutMs
         )
         if (read < 6) {
-            throw IllegalStateException("Сбой DFU_GETSTATUS (прочитано $read байт)")
+            throw IllegalStateException("DFU_GETSTATUS failed (read $read bytes)")
         }
         val bStatus = buf[0].toInt() and 0xFF
         val pollTimeout = ((buf[1].toInt() and 0xFF)) or
@@ -577,7 +718,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
             3000
         )
         if (sent < 0) {
-            throw IllegalStateException("Сбой DFU_DNLOAD (wBlockNum=$wBlockNum, ret=$sent)")
+            throw IllegalStateException("DFU_DNLOAD failed (wBlockNum=$wBlockNum, ret=$sent)")
         }
     }
 
@@ -599,7 +740,8 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                     clearDfuStatus(conn, interfaceId)
                 } catch (_: Exception) {
                 }
-                throw IllegalStateException("Ошибка DFU контроллера (status=0x${st.status.toString(16)})")
+                val stHex = "0x" + st.status.toString(16)
+                throw IllegalStateException("DFU controller error (status=$stHex)")
             }
 
             if (st.state != STATE_DFU_DNBUSY && st.state != STATE_DFU_MANIFEST_SYNC && st.state != STATE_DFU_MANIFEST) {
@@ -609,18 +751,19 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                 return
             }
 
-            val stepSleep = st.pollTimeoutMs.toLong().coerceIn(25L, 250L)
-            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+            val rawPoll = st.pollTimeoutMs.toLong()
+            val clampedPoll = if (rawPoll < 25L) 25L else if (rawPoll > 250L) 250L else rawPoll
+            val rem = deadline - System.currentTimeMillis()
+            val remaining = if (rem < 0L) 0L else rem
             if (remaining <= 0L) break
-            Thread.sleep(minOf(stepSleep, remaining))
+            val sleepMs = if (clampedPoll < remaining) clampedPoll else remaining
+            Thread.sleep(sleepMs)
         }
 
         throw IllegalStateException(
-            "Таймаут ожидания готовности STM32F411 DFU (state=${lastStatus?.state}, status=${lastStatus?.status}, poll=${lastStatus?.pollTimeoutMs}ms)"
+            "DFU ready timeout (state=${lastStatus?.state}, status=${lastStatus?.status}, poll=${lastStatus?.pollTimeoutMs}ms)"
         )
     }
-
-    // ==================== HID (XFire 64B IN/OUT) ====================
 
     private fun handleConnectHid(result: MethodChannel.Result) {
         hidIoExecutor.execute {
@@ -628,27 +771,30 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                 closeHidConnectionLocked()
                 val usbManager = getUsbManager()
                 val device = findXfireHidDevice(usbManager)
-                    ?: throw IllegalStateException("Устройство XFire HID не найдено")
+                    ?: throw IllegalStateException("XFire HID device not found")
 
                 if (!usbManager.hasPermission(device)) {
-                    throw SecurityException("Нет USB-разрешения для XFire HID")
+                    throw SecurityException("No USB permission for XFire HID")
                 }
 
                 var hidIntf: UsbInterface? = null
-                for (i in 0 until device.interfaceCount) {
+                var i = 0
+                while (i in 0 until device.interfaceCount) {
                     val candidate = device.getInterface(i)
                     if (candidate.interfaceClass == UsbConstants.USB_CLASS_HID) {
                         hidIntf = candidate
                         break
                     }
+                    i++
                 }
                 val targetIntf = hidIntf ?: device.getInterface(0)
-                    ?: throw IllegalStateException("HID интерфейс не найден")
+                    ?: throw IllegalStateException("HID interface not found")
 
                 var inEp: UsbEndpoint? = null
                 var outEp: UsbEndpoint? = null
-                for (i in 0 until targetIntf.endpointCount) {
-                    val ep = targetIntf.getEndpoint(i)
+                var j = 0
+                while (j in 0 until targetIntf.endpointCount) {
+                    val ep = targetIntf.getEndpoint(j)
                     if (ep.type == UsbConstants.USB_ENDPOINT_XFER_INT) {
                         if (ep.direction == UsbConstants.USB_DIR_IN && inEp == null) {
                             inEp = ep
@@ -656,17 +802,18 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                             outEp = ep
                         }
                     }
+                    j++
                 }
                 if (inEp == null || outEp == null) {
-                    throw IllegalStateException("Не найдены Interrupt IN/OUT endpoints")
+                    throw IllegalStateException("Interrupt IN or OUT endpoint not found")
                 }
 
                 val conn = usbManager.openDevice(device)
-                    ?: throw IllegalStateException("Не удалось открыть UsbDeviceConnection")
+                    ?: throw IllegalStateException("Failed to open UsbDeviceConnection")
 
                 if (!conn.claimInterface(targetIntf, true)) {
                     conn.close()
-                    throw IllegalStateException("Не удалось захватить HID интерфейс #${targetIntf.id}")
+                    throw IllegalStateException("Failed to claim HID interface #${targetIntf.id}")
                 }
 
                 hidConnection = conn
@@ -679,7 +826,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
             } catch (e: Exception) {
                 closeHidConnectionLocked()
                 mainHandler.post {
-                    result.error("HID_CONNECT_ERROR", e.message ?: "Ошибка подключения HID", null)
+                    result.error("HID_CONNECT_ERROR", e.message ?: "HID connect failed", null)
                 }
             }
         }
@@ -696,20 +843,21 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
     private fun handleSendReport(data: ByteArray, result: MethodChannel.Result) {
         hidIoExecutor.execute {
             try {
-                val conn = hidConnection ?: throw IllegalStateException("HID устройство не подключено")
-                val outEndpoint = hidEpOut ?: throw IllegalStateException("OUT endpoint недоступен")
+                val conn = hidConnection ?: throw IllegalStateException("HID device not connected")
+                val outEndpoint = hidEpOut ?: throw IllegalStateException("OUT endpoint unavailable")
 
                 val packet = ByteArray(HID_REPORT_SIZE)
-                System.arraycopy(data, 0, packet, 0, minOf(data.size, HID_REPORT_SIZE))
+                val copyLen = if (data.size < HID_REPORT_SIZE) data.size else HID_REPORT_SIZE
+                System.arraycopy(data, 0, packet, 0, copyLen)
 
                 val sent = conn.bulkTransfer(outEndpoint, packet, packet.size, 500)
                 if (sent < 0) {
-                    throw IllegalStateException("Сбой отправки HID пакета (ret=$sent)")
+                    throw IllegalStateException("HID send failed (ret=$sent)")
                 }
                 mainHandler.post { result.success(sent) }
             } catch (e: Exception) {
                 mainHandler.post {
-                    result.error("HID_SEND_ERROR", e.message ?: "Ошибка отправки пакета", null)
+                    result.error("HID_SEND_ERROR", e.message ?: "HID send failed", null)
                 }
             }
         }
