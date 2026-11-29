@@ -126,8 +126,9 @@ class SerialService {
 
         activeDevice = dev;
         isConnected = true;
-        final String devLabel =
-            (dev['productName'] as String?) ?? (dev['deviceName'] as String?) ?? "STM32 CDC";
+        final String devLabel = (dev['productName'] as String?) ??
+            (dev['deviceName'] as String?) ??
+            "STM32 CDC";
         lastResponse = "Connected: $devLabel";
         appendLog(">> CONNECTED CDC: $devLabel\n");
         return true;
@@ -231,7 +232,8 @@ class SerialService {
     _notifyTelemetry();
   }
 
-  static Future<void> _closeInternal({String statusMessage = "CDC Disconnected"}) async {
+  static Future<void> _closeInternal(
+      {String statusMessage = "CDC Disconnected"}) async {
     final sub = _rxSubscription;
     _rxSubscription = null;
     activeDevice = null;
@@ -276,7 +278,8 @@ class DfuService {
       StreamController<DfuProgressEvent>.broadcast();
 
   static void Function(String status, double progress)? _activeOnProgress;
-  static Stream<DfuProgressEvent> get progressStream => _progressController.stream;
+  static Stream<DfuProgressEvent> get progressStream =>
+      _progressController.stream;
   static bool _initialized = false;
   static bool _isFlashingInProgress = false;
 
@@ -1653,8 +1656,8 @@ class _PidAxisCardWidgetState extends State<PidAxisCardWidget> {
               labelStyle: const TextStyle(fontSize: 13),
               isDense: true,
             ),
-            keyboardType:
-                const TextInputType.numberWithOptions(decimal: true, signed: false),
+            keyboardType: const TextInputType.numberWithOptions(
+                decimal: true, signed: false),
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
             ],
@@ -1948,8 +1951,8 @@ class DipoleAntennaBlock extends StatelessWidget {
                           border: Border.all(color: Colors.white12),
                         ),
                         child: CustomPaint(
-                          painter:
-                              DipoleSchematicPainter(hasSleeve: hasProtectiveSleeve),
+                          painter: DipoleSchematicPainter(
+                              hasSleeve: hasProtectiveSleeve),
                           size: const Size(double.infinity, 125),
                         ),
                       ),
