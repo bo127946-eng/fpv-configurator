@@ -1,4 +1,3 @@
-// main.dart
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -6,7 +5,15 @@ import 'package:flutter/services.dart';
 
 import 'xlib.dart';
 
-void main() => runApp(const MyApp());
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runZonedGuarded(
+    () => runApp(const MyApp()),
+    (error, stack) {
+      SerialService.appendLog(">> UNCAUGHT ERROR: $error\n");
+    },
+  );
+}
 
 Color _withAlpha(Color color, double opacity) =>
     color.withOpacity(opacity.clamp(0.0, 1.0));
@@ -34,7 +41,7 @@ class MyApp extends StatelessWidget {
           error: Colors.redAccent.shade700,
         ),
         scaffoldBackgroundColor: const Color(0xFF0A0A0A),
-        cardTheme: const CardTheme(
+        cardTheme: const CardThemeData(
           color: Color(0xFF141416),
           elevation: 0,
         ),
@@ -55,9 +62,6 @@ class MyApp extends StatelessWidget {
   }
 }
 
-// ==========================================
-// КАРТОЧКА ВЫБОРА ПО ID (ВЫПАДАЮЩИЙ СПИСОК)
-// ==========================================
 class XFireDropdownCard extends StatelessWidget {
   final String title;
   final String commandName;
@@ -173,9 +177,6 @@ class XFireDropdownCard extends StatelessWidget {
   }
 }
 
-// ==========================================
-// СТАРТОВАЯ ЗАСТАВКА
-// ==========================================
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
@@ -183,46 +184,46 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
+class _SplashScreenState extends State<SplashScreen> {
+  Timer? _timer;
+  bool _navigated = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 2200),
-      vsync: this,
+    _timer = Timer(const Duration(milliseconds: 1200), _goNext);
+  }
+
+  void _goNext() {
+    if (_navigated || !mounted) return;
+    _navigated = true;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (context) => const MainContainer()),
     );
-    _controller.addStatusListener((status) {
-      if (status == AnimationStatus.completed && mounted) {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const MainContainer()),
-        );
-      }
-    });
-    _controller.forward();
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _timer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      backgroundColor: Color(0xFF0A0A0A),
-      body: Center(
-        child: Text(
-          "XFire v3.22",
-          style: TextStyle(
-            fontSize: 52,
-            fontWeight: FontWeight.bold,
-            letterSpacing: 4.0,
-            color: Colors.white,
+    return GestureDetector(
+      onTap: _goNext,
+      child: const Scaffold(
+        backgroundColor: Color(0xFF0A0A0A),
+        body: Center(
+          child: Text(
+            "XFire v3.22",
+            style: TextStyle(
+              fontSize: 48,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 3.0,
+              color: Colors.white,
+            ),
           ),
         ),
       ),
@@ -314,9 +315,9 @@ class _MainContainerState extends State<MainContainer> {
         backgroundColor: const Color(0xFF121214),
         elevation: 0,
         centerTitle: true,
-        title: Center(
+        title: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
           child: Container(
-            width: 315,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
               color: const Color(0xFF1C1C1E),
@@ -340,7 +341,7 @@ class _MainContainerState extends State<MainContainer> {
                         style: TextStyle(
                           color:
                               index == 0 ? Colors.greenAccent : Colors.white,
-                          fontSize: 17,
+                          fontSize: 16,
                           fontWeight: FontWeight.bold,
                         ),
                         softWrap: true,
@@ -356,11 +357,11 @@ class _MainContainerState extends State<MainContainer> {
                         Expanded(
                           child: Text(
                             SerialService.isBusy
-                                ? "Подключение\nUSB CDC..."
-                                : "Соединение\nUSB CDC",
+                                ? "Подключение USB CDC..."
+                                : "Соединение USB CDC",
                             style: const TextStyle(
                               color: Colors.amberAccent,
-                              fontSize: 16,
+                              fontSize: 15,
                               fontWeight: FontWeight.bold,
                               height: 1.2,
                             ),
@@ -402,9 +403,6 @@ class _MainContainerState extends State<MainContainer> {
   }
 }
 
-// ==========================================
-// ВКЛАДКА 0: ИНФО
-// ==========================================
 class InfoConnectionTab extends StatefulWidget {
   const InfoConnectionTab({super.key});
 
@@ -419,7 +417,7 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
   @override
   void initState() {
     super.initState();
-    _loadDocumentation();
+    unawaited(_loadDocumentation());
   }
 
   Future<void> _loadDocumentation() async {
@@ -450,9 +448,9 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
       setState(() {
         _sections = [
           DocSection(
-            title: 'Ошибка загрузки doc.txt',
+            title: 'Справка недоступна (assets/doc.txt)',
             content:
-                'Проверьте наличие assets/doc.txt и регистрацию в pubspec.yaml.\nОшибка:\n$e',
+                'Файл assets/doc.txt не найден или не добавлен в pubspec.yaml.\nДетали: $e',
           )
         ];
         _isLoading = false;
@@ -644,9 +642,6 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
   }
 }
 
-// ==========================================
-// ВКЛАДКА 4: ПРОФИЛИ (КАЛЬКУЛЯТОР СЕТАПА И ПОЛЕТА)
-// ==========================================
 class ProfilesTab extends StatefulWidget {
   const ProfilesTab({super.key});
 
@@ -1229,9 +1224,6 @@ class _ProfilesTabState extends State<ProfilesTab> {
   }
 }
 
-// ==========================================
-// МОДЕЛЬ И ПАНЕЛЬ ПРОВЕРКИ ПОРТОВ И ЛОГА DFU
-// ==========================================
 enum DfuDiagStatus { idle, running, success, error }
 
 class DfuDiagEntry {
@@ -1433,9 +1425,6 @@ class DfuDiagnosticsPanel extends StatelessWidget {
   }
 }
 
-// ==========================================
-// ВКЛАДКА 1: ПОЛЕТНЫЙ КОНТРОЛЛЕР FC
-// ==========================================
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
 
@@ -2050,7 +2039,7 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         XFireExpansionCard(
           title: "Компас",
-          subtitle: "Опрос, тип, поворот XY,\nсмещения ±2000 и тест (test_mag)",
+          subtitle: "Опрос, тип, поворот XY,\nсмещения +-2000 и тест (test_mag)",
           icon: Icons.explore_rounded,
           children: [
             XFireSwitchCard(
@@ -2227,7 +2216,7 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         XFireExpansionCard(
           title: "Лидар",
-          subtitle: "Опрос, тип (0..4), фильтр,\nсмещение ±5.0 м, cal_lid и test_lid",
+          subtitle: "Опрос, тип (0..4), фильтр,\nсмещение +-5.0 м, cal_lid и test_lid",
           icon: Icons.radar_rounded,
           children: [
             XFireSwitchCard(
@@ -2462,7 +2451,7 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
             XFireSliderCard(
               title: "Эталонное напряжение для\nкалибровки делителя (cal_bat)",
-              commandName: "cal_bat <V>",
+              commandName: "cal_bat (вольт)",
               value: _calBatVoltageArg,
               min: 5.0,
               max: 25.2,
@@ -2490,8 +2479,8 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
             ),
             XFireSliderCard(
-              title: "Эталонный ток для калибровки\nмасштаба (cal_curr [A])",
-              commandName: "cal_curr [A]",
+              title: "Эталонный ток для калибровки\nмасштаба (cal_curr ампер)",
+              commandName: "cal_curr (ампер)",
               value: _calCurrAmpsArg,
               min: 0.1,
               max: 150.0,
@@ -2671,7 +2660,7 @@ class _SettingsTabState extends State<SettingsTab> {
                   _sendIfConnected("rc_deadband ${v.toStringAsFixed(1)}"),
             ),
             XFireSliderCard(
-              title: "Порог перехода Angle -> Acro\nв Horizon (0.05..1.0)",
+              title: "Порог перехода Angle в Acro\nв Horizon (0.05..1.0)",
               commandName: "rc_horizon_transition",
               value: _rcHorizonTransition,
               min: 0.05,
@@ -3059,17 +3048,17 @@ class _SettingsTabState extends State<SettingsTab> {
           icon: Icons.rule,
           children: [
             XFireActionCard(
-              title: "Стендовый тест моторов (10 сек, <=250)",
+              title: "Стендовый тест моторов (10 сек, до 250)",
               commandName: "test_mot",
               onTap: () => _runCalOrTest(
                 "test_mot",
                 "Внимание: test_mot",
-                "10-секундный тест плавного вращения\nмоторов (тяга <=250, только в disarmed).",
+                "10-секундный тест плавного вращения\nмоторов (тяга до 250, только в disarmed).",
                 isWarning: true,
               ),
             ),
             XFireActionCard(
-              title: "Стендовый тест PID по гироскопу (<=120)",
+              title: "Стендовый тест PID по гироскопу (до 120)",
               commandName: "test_pid",
               onTap: () => _runCalOrTest(
                 "test_pid",
@@ -3313,7 +3302,7 @@ class _SettingsTabState extends State<SettingsTab> {
         XFireExpansionCard(
           title: "Прошивка DFU и память Flash",
           subtitle:
-              "Сохранение в ОЗУ->Flash (save),\nсводка (info) и прошивка STM32F401 по DFU",
+              "Сохранение в ОЗУ в Flash (save),\nсводка (info) и прошивка STM32F401 по DFU",
           icon: Icons.memory,
           children: [
             XFireActionCard(
@@ -3371,9 +3360,6 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 }
 
-// ==========================================
-// ВКЛАДКА 2: ПУЛЬТ RC (OSD / RX5808 / VTX)
-// ==========================================
 class RemoteControlTab extends StatefulWidget {
   const RemoteControlTab({super.key});
 
@@ -3575,8 +3561,8 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
                   "Режим кнопки VTX\n(при vtx_btn_mode = 0 старт по vtx_auto_start)",
               commandName: "vtx_btn_mode",
               options: const [
-                "0: MIN <-> AUTO RSSI",
-                "1: MIN <-> MAX (ст. 3)"
+                "0: MIN и AUTO RSSI",
+                "1: MIN и MAX (ст. 3)"
               ],
               selectedIndex: _vtxBtnMode.clamp(0, 1),
               onSelected: (val) {
@@ -3600,9 +3586,6 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
   }
 }
 
-// ==========================================
-// ВКЛАДКА 3: РАДИОМОДУЛЬ RTX / LoRa
-// ==========================================
 class RadioTab extends StatefulWidget {
   const RadioTab({super.key});
 
@@ -4006,14 +3989,19 @@ class _RadioTabState extends State<RadioTab> {
                 title: "Оценка основного канала",
                 themeColor: Colors.blueAccent,
                 currentFreqMhz: _priFreqMhz,
-                sensitivity: priResults['sensitivity'],
-                distKm: priResults['distanceKm'],
-                bitRate: priResults['bitRate'],
+                sensitivity:
+                    _asDouble(priResults['sensitivity'], fallback: -110.0),
+                distKm: _asDouble(priResults['distanceKm'], fallback: 1.0),
+                bitRate: _asDouble(priResults['bitRate'], fallback: 1000.0),
                 sensitivityProgress:
-                    ((priResults['sensitivity'] - (-140.0)) / 40.0)
+                    ((_asDouble(priResults['sensitivity'], fallback: -110.0) -
+                                (-140.0)) /
+                            40.0)
                         .clamp(0.0, 1.0),
                 bitRateProgress:
-                    (priResults['bitRate'] / 30000.0).clamp(0.0, 1.0),
+                    (_asDouble(priResults['bitRate'], fallback: 1000.0) /
+                            30000.0)
+                        .clamp(0.0, 1.0),
               ),
             ),
             XFireResetCard(
@@ -4101,14 +4089,19 @@ class _RadioTabState extends State<RadioTab> {
                 title: "Оценка резервного канала",
                 themeColor: Colors.amberAccent,
                 currentFreqMhz: _bakFreqMhz,
-                sensitivity: bakResults['sensitivity'],
-                distKm: bakResults['distanceKm'],
-                bitRate: bakResults['bitRate'],
+                sensitivity:
+                    _asDouble(bakResults['sensitivity'], fallback: -115.0),
+                distKm: _asDouble(bakResults['distanceKm'], fallback: 2.0),
+                bitRate: _asDouble(bakResults['bitRate'], fallback: 800.0),
                 sensitivityProgress:
-                    ((bakResults['sensitivity'] - (-140.0)) / 40.0)
+                    ((_asDouble(bakResults['sensitivity'], fallback: -115.0) -
+                                (-140.0)) /
+                            40.0)
                         .clamp(0.0, 1.0),
                 bitRateProgress:
-                    (bakResults['bitRate'] / 30000.0).clamp(0.0, 1.0),
+                    (_asDouble(bakResults['bitRate'], fallback: 800.0) /
+                            30000.0)
+                        .clamp(0.0, 1.0),
               ),
             ),
             XFireResetCard(
@@ -4153,9 +4146,6 @@ class _RadioTabState extends State<RadioTab> {
   }
 }
 
-// ==========================================
-// ВКЛАДКА 5: ТЕРМИНАЛ CLI
-// ==========================================
 class TerminalTab extends StatefulWidget {
   const TerminalTab({super.key});
 
