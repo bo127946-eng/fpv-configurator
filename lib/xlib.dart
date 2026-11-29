@@ -30,7 +30,7 @@ class HidDeviceInfo {
     required this.packetSize,
   });
 
-  factory HidDeviceInfo.fromMap(Map<dynamic, dynamic> map) {
+  factory HidDeviceInfo.fromMap(Map map) {
     return HidDeviceInfo(
       deviceId: (map['deviceId'] as num?)?.toInt() ?? 0,
       deviceName: (map['deviceName'] as String?) ?? 'USB HID',
@@ -367,13 +367,13 @@ class DfuService {
     });
   }
 
-  static Future?> findDfuDevice() async {
+  static Future findDfuDevice() async {
     _ensureInitialized();
     final dynamic res = await _channel
         .invokeMethod('findDfuDevice')
         .timeout(const Duration(seconds: 5));
     if (res is Map) {
-      return Map<dynamic, dynamic>.from(res);
+      return Map.from(res);
     }
     return null;
   }
@@ -386,13 +386,13 @@ class DfuService {
     return granted == true;
   }
 
-  static Future?> findHidDevice() async {
+  static Future findHidDevice() async {
     _ensureInitialized();
     final dynamic res = await _channel
         .invokeMethod('findHidDevice')
         .timeout(const Duration(seconds: 5));
     if (res is Map) {
-      return Map<dynamic, dynamic>.from(res);
+      return Map.from(res);
     }
     return null;
   }
@@ -405,13 +405,13 @@ class DfuService {
     return granted == true;
   }
 
-  static Future?> openHidSession() async {
+  static Future openHidSession() async {
     _ensureInitialized();
     final dynamic res = await _channel
         .invokeMethod('openHidSession')
         .timeout(const Duration(seconds: 5));
     if (res is Map) {
-      return Map<dynamic, dynamic>.from(res);
+      return Map.from(res);
     }
     return null;
   }
@@ -512,19 +512,6 @@ class DfuService {
       _isFlashingInProgress = false;
     }
   }
-
-  static Future<void> flashF401({
-    Uint8List? bytes,
-    String assetPath = 'assets/fc401.bin',
-    int startAddress = 0x08000000,
-    void Function(String status, double progress)? onProgress,
-  }) =>
-      flashF411(
-        bytes: bytes,
-        assetPath: assetPath,
-        startAddress: startAddress,
-        onProgress: onProgress,
-      );
 }
 
 class DfuProgressEvent {
@@ -962,7 +949,7 @@ class _XFireTextHexCardState extends State<XFireTextHexCard> {
   }
 
   @override
-  void didUpdateWidget(covariant XFireTextHexCard oldWidget) {
+  void didUpdateWidget(XFireTextHexCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialValue != widget.initialValue &&
         _controller.text != widget.initialValue) {
@@ -1178,7 +1165,8 @@ class _XFireFlashCardState extends State<XFireFlashCard> {
                   ),
                   const SizedBox(height: 12),
                   LinearProgressIndicator(
-                    value: _isFlashing ? (_progress > 0 ? _progress : null) : 0.0,
+                    value:
+                        _isFlashing ? (_progress > 0 ? _progress : null) : 0.0,
                     color: Colors.amberAccent,
                     backgroundColor: Colors.white12,
                     minHeight: 7,
@@ -1253,7 +1241,7 @@ class _XFireSliderCardState extends State<XFireSliderCard> {
   }
 
   @override
-  void didUpdateWidget(covariant XFireSliderCard oldWidget) {
+  void didUpdateWidget(XFireSliderCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!_isEditing && oldWidget.value != widget.value) {
       _textController.text = _formatValue(widget.value);
@@ -1708,7 +1696,7 @@ class _PidAxisCardWidgetState extends State<PidAxisCardWidget> {
   }
 
   @override
-  void didUpdateWidget(covariant PidAxisCardWidget oldWidget) {
+  void didUpdateWidget(PidAxisCardWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!_kpFocus.hasFocus && oldWidget.kp != widget.kp) {
       _kpController.text =
@@ -2040,131 +2028,119 @@ class DipoleAntennaBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return XFireExpansionCard(
-      title: "Дипольная антенна\n(Расчет и геометрия)",
-      subtitle: "Расчет плеч штыревого диполя\nи диэлектрической усадки",
-      icon: Icons.wifi_tethering,
+      title: "Дипольная антенна\n(Длина волны)",
+      subtitle: "Расчет плечей диполя\nи поправки на трубку/провод",
+      icon: Icons.call_split_rounded,
       children: [
-        XFireCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                "Графический расчет плеч диполя",
-                style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 17,
-                    color: Colors.cyanAccent),
-                softWrap: true,
-              ),
-              const SizedBox(height: 12),
-              Center(
-                child: SizedBox(
-                  width: 250,
-                  child: Column(
-                    children: [
-                      const Text(
-                        "Штыревой диполь",
-                        style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.cyanAccent),
-                        softWrap: true,
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        height: 125,
-                        decoration: BoxDecoration(
-                          color: Colors.black26,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: Colors.white12),
-                        ),
-                        child: CustomPaint(
-                          painter:
-                              DipoleSchematicPainter(hasSleeve: hasProtectiveSleeve),
-                          size: const Size(double.infinity, 125),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        "Верхнее плечо: ${(antResults['dipoleArmTopMm'] as double).toStringAsFixed(1)} мм",
-                        style:
-                            const TextStyle(fontSize: 15, color: Colors.white70),
-                        softWrap: true,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        "Нижнее плечо: ${(antResults['dipoleArmBotMm'] as double).toStringAsFixed(1)} мм",
-                        style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white),
-                        softWrap: true,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
         XFireSwitchCard(
-          title: "Защитная трубка / термоусадка\nна диполе",
+          title: "Защитная трубка / оплетка",
           commandName: "ant_sleeve_en",
           value: hasProtectiveSleeve,
           onChanged: onSleeveToggle,
         ),
         if (hasProtectiveSleeve)
           XFireSliderCard(
-            title: "Толщина стенки трубки\n(чехла)",
-            commandName: "ant_sleeve_thick",
+            title: "Толщина стенки трубки",
+            commandName: "ant_sleeve_mm",
             value: sleeveThicknessMm,
-            min: 0.5,
+            min: 0.2,
             max: 3.0,
-            divisions: 25,
+            divisions: 28,
             unit: "мм",
             onChanged: onSleeveThickChanged,
             onChangeEnd: onSleeveThickEnd ?? (_) {},
           ),
         XFireSliderCard(
-          title: "Диаметр трубки диполя\n(нижн.)",
-          commandName: "ant_tube_diam",
+          title: "Диаметр нижней трубки",
+          commandName: "ant_bot_diam",
           value: dipoleTubeDiameterMm,
-          min: 2.0,
-          max: 5.0,
-          divisions: 6,
+          min: 1.0,
+          max: 10.0,
+          divisions: 18,
           unit: "мм",
           onChanged: onTubeDiamChanged,
           onChangeEnd: onTubeDiamEnd ?? (_) {},
         ),
         XFireSliderCard(
-          title: "Сечение провода диполя\n(верхн.)",
-          commandName: "ant_top_wire",
+          title: "Сечение верхнего провода",
+          commandName: "ant_top_sqmm",
           value: dipoleTopWireSqMm,
-          min: 0.5,
-          max: 2.5,
-          divisions: 20,
+          min: 0.25,
+          max: 4.0,
+          divisions: 15,
           unit: "мм²",
           onChanged: onTopWireChanged,
           onChangeEnd: onTopWireEnd ?? (_) {},
         ),
-        XFireResetCard(
-          hint: "Сброс геометрии диполя\nпо умолчанию",
-          onReset: () {
-            onSleeveToggle(true);
-            onSleeveThickChanged(1.0);
-            onTubeDiamChanged(3.0);
-            onTopWireChanged(1.0);
-            SerialService.sendCommand("default dipole");
-          },
-        ),
-        XFireBatchApplyCard(
-          hint: "Пакетная отправка геометрии\nштыревого диполя",
-          parameters: [
-            "ant_sleeve_en ${hasProtectiveSleeve ? 1 : 0}",
-            "ant_sleeve_thick $sleeveThicknessMm",
-            "ant_tube_diam $dipoleTubeDiameterMm",
-            "ant_top_wire $dipoleTopWireSqMm",
-          ],
+        XFireCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                "РАЗМЕРЫ ДИПОЛЯ",
+                style: TextStyle(
+                  color: Colors.amberAccent,
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.1,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    "Длина волны (λ):",
+                    style: TextStyle(fontSize: 16, color: Colors.white70),
+                  ),
+                  Text(
+                    "${(antResults['lambdaMm'] as double).toStringAsFixed(1)} мм",
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    "Верхнее плечо:",
+                    style: TextStyle(fontSize: 16, color: Colors.white70),
+                  ),
+                  Text(
+                    "${(antResults['dipoleArmTopMm'] as double).toStringAsFixed(1)} мм",
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.blueAccent,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    "Нижнее плечо:",
+                    style: TextStyle(fontSize: 16, color: Colors.white70),
+                  ),
+                  Text(
+                    "${(antResults['dipoleArmBotMm'] as double).toStringAsFixed(1)} мм",
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.blueAccent,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -2175,105 +2151,52 @@ class KharchenkoAntennaBlock extends StatelessWidget {
   final double kharchenkoWireSqMm;
   final Map<String, dynamic> antResults;
   final ValueChanged<double> onKharcChanged;
-  final ValueChanged<double>? onKharcChangeEnd;
+  final ValueChanged<double>? onKharcEnd;
 
   const KharchenkoAntennaBlock({
     super.key,
     required this.kharchenkoWireSqMm,
     required this.antResults,
     required this.onKharcChanged,
-    this.onKharcChangeEnd,
+    this.onKharcEnd,
   });
 
   @override
   Widget build(BuildContext context) {
     return XFireExpansionCard(
-      title: "Антенна Харченко\n(Расчет и геометрия)",
-      subtitle: "Расчет стороны ромба\nи геометрии биквадрата",
-      icon: Icons.hub,
+      title: "Антенна Харченко\n(Биквадрат)",
+      subtitle: "Расчет длины стороны\nпетли антенны Харченко",
+      icon: Icons.crop_square_rounded,
       children: [
+        XFireSliderCard(
+          title: "Сечение провода рамки",
+          commandName: "ant_kharc_sqmm",
+          value: kharchenkoWireSqMm,
+          min: 0.5,
+          max: 6.0,
+          divisions: 11,
+          unit: "мм²",
+          onChanged: onKharcChanged,
+          onChangeEnd: onKharcEnd ?? (_) {},
+        ),
         XFireCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                "Графический расчет антенны Харченко",
-                style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 17,
-                    color: Colors.amberAccent),
-                softWrap: true,
+                "Сторона квадрата:",
+                style: TextStyle(fontSize: 16, color: Colors.white70),
               ),
-              const SizedBox(height: 12),
-              Center(
-                child: SizedBox(
-                  width: 250,
-                  child: Column(
-                    children: [
-                      const Text(
-                        "Антенна Харченко",
-                        style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.amberAccent),
-                        softWrap: true,
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        height: 125,
-                        decoration: BoxDecoration(
-                          color: Colors.black26,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: Colors.white12),
-                        ),
-                        child: CustomPaint(
-                          painter: KharchenkoSchematicPainter(),
-                          size: const Size(double.infinity, 125),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        "Сторона ромба",
-                        style: TextStyle(fontSize: 14, color: Colors.white70),
-                        softWrap: true,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        "Сторона: ${(antResults['kharchenkoSideMm'] as double).toStringAsFixed(1)} мм",
-                        style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white),
-                        softWrap: true,
-                      ),
-                    ],
-                  ),
+              Text(
+                "${(antResults['kharchenkoSideMm'] as double).toStringAsFixed(1)} мм",
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.greenAccent,
                 ),
               ),
             ],
           ),
-        ),
-        XFireSliderCard(
-          title: "Сечение провода Харченко",
-          commandName: "ant_kharc_wire",
-          value: kharchenkoWireSqMm,
-          min: 1.0,
-          max: 4.0,
-          divisions: 15,
-          unit: "мм²",
-          onChanged: onKharcChanged,
-          onChangeEnd: onKharcChangeEnd ?? (_) {},
-        ),
-        XFireResetCard(
-          hint: "Сброс геометрии антенны\nХарченко по умолчанию",
-          onReset: () {
-            onKharcChanged(2.0);
-            SerialService.sendCommand("default kharchenko");
-          },
-        ),
-        XFireBatchApplyCard(
-          hint: "Пакетная отправка геометрии\nантенны Харченко",
-          parameters: ["ant_kharc_wire $kharchenkoWireSqMm"],
         ),
       ],
     );
@@ -2281,189 +2204,12 @@ class KharchenkoAntennaBlock extends StatelessWidget {
 }
 
 // ==========================================
-// ХУДОЖНИКИ HUD И АВИАГОРИЗОНТ
+// ПАИНТЕРЫ HUD И АВИОГОРИЗОНТА
 // ==========================================
-class DipoleSchematicPainter extends CustomPainter {
-  final bool hasSleeve;
-  DipoleSchematicPainter({required this.hasSleeve});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.cyanAccent
-      ..strokeWidth = 3.0
-      ..strokeCap = StrokeCap.round;
-    final textPainter = TextPainter(textDirection: TextDirection.ltr);
-    final cx = size.width / 2;
-
-    if (hasSleeve) {
-      final sleevePaint = Paint()
-        ..color = Colors.blueAccent.withOpacity(0.3)
-        ..style = PaintingStyle.fill;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(
-              center: Offset(cx, size.height / 2),
-              width: 14,
-              height: size.height - 10),
-          const Radius.circular(6),
-        ),
-        sleevePaint,
-      );
-    }
-
-    canvas.drawLine(Offset(cx, 15), Offset(cx, size.height / 2 - 5), paint);
-    canvas.drawLine(
-      Offset(cx, size.height / 2 + 5),
-      Offset(cx, size.height - 15),
-      paint
-        ..color = Colors.blueAccent
-        ..strokeWidth = 5.0,
-    );
-    canvas.drawCircle(
-        Offset(cx, size.height / 2), 3, Paint()..color = Colors.redAccent);
-
-    textPainter.text = const TextSpan(
-      text: "Верхнее\nплечо",
-      style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.15),
-    );
-    textPainter.layout();
-    textPainter.paint(canvas, Offset(cx + 12, 18));
-
-    textPainter.text = const TextSpan(
-      text: "Нижнее\nплечо",
-      style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.15),
-    );
-    textPainter.layout();
-    textPainter.paint(canvas, Offset(cx + 12, size.height - 46));
-  }
-
-  @override
-  bool shouldRepaint(covariant DipoleSchematicPainter oldDelegate) =>
-      oldDelegate.hasSleeve != hasSleeve;
-}
-
-class KharchenkoSchematicPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.amberAccent
-      ..strokeWidth = 3.0
-      ..style = PaintingStyle.stroke
-      ..strokeJoin = StrokeJoin.round;
-    final cx = size.width / 2;
-    final cy = size.height / 2;
-    const sizeDiamond = 35.0;
-
-    final path = Path()
-      ..moveTo(cx, cy - sizeDiamond)
-      ..lineTo(cx + sizeDiamond, cy)
-      ..lineTo(cx, cy + sizeDiamond)
-      ..lineTo(cx - sizeDiamond, cy)
-      ..close()
-      ..moveTo(cx, cy - sizeDiamond)
-      ..lineTo(cx - sizeDiamond * 2, cy)
-      ..lineTo(cx, cy + sizeDiamond)
-      ..close();
-
-    canvas.drawPath(path, paint);
-    canvas.drawCircle(
-        Offset(cx, cy + sizeDiamond), 3, Paint()..color = Colors.redAccent);
-
-    final textPainter = TextPainter(textDirection: TextDirection.ltr);
-    textPainter.text = const TextSpan(
-      text: "λ/4",
-      style: TextStyle(
-          color: Colors.cyanAccent, fontSize: 14, fontWeight: FontWeight.bold),
-    );
-    textPainter.layout();
-    textPainter.paint(canvas, Offset(cx + 8, cy - 28));
-  }
-
-  @override
-  bool shouldRepaint(covariant KharchenkoSchematicPainter oldDelegate) => false;
-}
-
-class PitchHudScalePainter extends CustomPainter {
-  final double value;
-  final double minVal;
-  final double maxVal;
-  final bool isLeftSide;
-
-  PitchHudScalePainter({
-    required this.value,
-    required this.minVal,
-    required this.maxVal,
-    required this.isLeftSide,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paintLine = Paint()
-      ..color = Colors.white70
-      ..strokeWidth = 2.5;
-    final paintText = TextPainter(textDirection: TextDirection.ltr);
-    final indicatorPaint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.fill;
-
-    final double x = isLeftSide ? size.width - 10.0 : 10.0;
-    canvas.drawLine(Offset(x, 14), Offset(x, size.height - 14), paintLine);
-    final double rawRange = maxVal - minVal;
-    final double range = rawRange.abs() < 1e-6 ? 1.0 : rawRange;
-
-    for (int i = 0; i <= 6; i++) {
-      final double v = minVal + (range / 6) * i;
-      final double y =
-          size.height - 14 - ((v - minVal) / range) * (size.height - 28);
-      canvas.drawLine(
-          Offset(x, y), Offset(isLeftSide ? x - 6 : x + 6, y), paintLine);
-
-      paintText.text = TextSpan(
-        text: "${v.toInt()}°",
-        style: const TextStyle(
-            color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
-      );
-      paintText.layout();
-      paintText.paint(canvas, Offset(isLeftSide ? x - 38 : x + 10, y - 7));
-    }
-
-    final double clampedVal = value.clamp(minVal, maxVal);
-    final double currentY =
-        size.height - 14 - ((clampedVal - minVal) / range) * (size.height - 28);
-
-    final path = Path();
-    if (isLeftSide) {
-      final double cursorX = x - 6;
-      path.moveTo(cursorX + 10, currentY);
-      path.lineTo(cursorX, currentY - 5);
-      path.lineTo(cursorX, currentY + 5);
-    } else {
-      final double cursorX = x + 6;
-      path.moveTo(cursorX - 10, currentY);
-      path.lineTo(cursorX, currentY - 5);
-      path.lineTo(cursorX, currentY + 5);
-    }
-    path.close();
-    canvas.drawPath(path, indicatorPaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant PitchHudScalePainter oldDelegate) {
-    return oldDelegate.value != value ||
-        oldDelegate.minVal != minVal ||
-        oldDelegate.maxVal != maxVal ||
-        oldDelegate.isLeftSide != isLeftSide;
-  }
-}
-
 class YawHudScalePainter extends CustomPainter {
-  final double value;
-  final double minVal;
-  final double maxVal;
+  final double value, minVal, maxVal;
   final bool isTop;
-
-  YawHudScalePainter({
+  const YawHudScalePainter({
     required this.value,
     required this.minVal,
     required this.maxVal,
@@ -2472,115 +2218,159 @@ class YawHudScalePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paintLine = Paint()
-      ..color = Colors.white70
-      ..strokeWidth = 2.5;
-    final paintText = TextPainter(textDirection: TextDirection.ltr);
-    final indicatorPaint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.fill;
-    const double margin = 36.0;
-    final double y = isTop ? 14.0 : size.height - 14.0;
+    final Paint tickPaint = Paint()
+      ..color = Colors.white54
+      ..strokeWidth = 1.2;
+    final Paint centerPaint = Paint()
+      ..color = Colors.redAccent
+      ..strokeWidth = 2.0;
 
-    canvas.drawLine(Offset(margin, y), Offset(size.width - margin, y), paintLine);
-    final double rawRange = maxVal - minVal;
-    final double range = rawRange.abs() < 1e-6 ? 1.0 : rawRange;
+    final double range = maxVal - minVal;
+    final double clamped = value.clamp(minVal, maxVal);
+    final double norm = ((clamped - minVal) / range).clamp(0.0, 1.0);
+    final double centerX = size.width / 2;
 
-    for (int i = 0; i <= 4; i++) {
-      final double v = minVal + (range / 4) * i;
-      final double x =
-          margin + ((v - minVal) / range) * (size.width - (margin * 2));
-      canvas.drawLine(
-          Offset(x, y), Offset(x, y + (isTop ? -5 : 5)), paintLine);
-      paintText.text = TextSpan(
-        text: "${v.toInt()}°",
-        style: const TextStyle(
-            color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
-      );
-      paintText.layout();
-      paintText.paint(canvas, Offset(x - 14, y + (isTop ? -20 : 6)));
+    const int stepDeg = 10;
+    const double pxPerDeg = 3.2;
+
+    for (int deg = -180; deg <= 180; deg += stepDeg) {
+      final double dx = centerX + (deg - clamped) * pxPerDeg;
+      if (dx < 0 || dx > size.width) continue;
+      final bool isMajor = deg % 30 == 0;
+      final double tickLen = isMajor ? 10.0 : 5.0;
+      if (isTop) {
+        canvas.drawLine(Offset(dx, 0), Offset(dx, tickLen), tickPaint);
+      } else {
+        canvas.drawLine(
+            Offset(dx, size.height), Offset(dx, size.height - tickLen), tickPaint);
+      }
+      if (isMajor) {
+        final tp = TextPainter(
+          text: TextSpan(
+            text: deg.toString(),
+            style: const TextStyle(color: Colors.white70, fontSize: 10),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(
+          canvas,
+          Offset(dx - tp.width / 2, isTop ? tickLen + 1 : size.height - tickLen - tp.height - 1),
+        );
+      }
     }
 
-    final double currentX = margin +
-        ((value.clamp(minVal, maxVal) - minVal) / range) *
-            (size.width - (margin * 2));
-
-    final path = Path();
     if (isTop) {
-      final double cursorY = y + 6;
-      path.moveTo(currentX, cursorY + 10);
-      path.lineTo(currentX - 5, cursorY);
-      path.lineTo(currentX + 5, cursorY);
+      canvas.drawLine(Offset(centerX, 0), Offset(centerX, 14), centerPaint);
     } else {
-      final double cursorY = y - 6;
-      path.moveTo(currentX, cursorY - 10);
-      path.lineTo(currentX - 5, cursorY);
-      path.lineTo(currentX + 5, cursorY);
+      canvas.drawLine(
+          Offset(centerX, size.height), Offset(centerX, size.height - 14), centerPaint);
     }
-    path.close();
-    canvas.drawPath(path, indicatorPaint);
+    final _ = norm;
   }
 
   @override
   bool shouldRepaint(covariant YawHudScalePainter oldDelegate) =>
-      oldDelegate.value != value ||
-      oldDelegate.minVal != minVal ||
-      oldDelegate.maxVal != maxVal ||
-      oldDelegate.isTop != isTop;
+      oldDelegate.value != value || oldDelegate.isTop != isTop;
+}
+
+class PitchHudScalePainter extends CustomPainter {
+  final double value, minVal, maxVal;
+  final bool isLeftSide;
+  const PitchHudScalePainter({
+    required this.value,
+    required this.minVal,
+    required this.maxVal,
+    required this.isLeftSide,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Paint tickPaint = Paint()
+      ..color = Colors.white54
+      ..strokeWidth = 1.2;
+    final Paint centerPaint = Paint()
+      ..color = Colors.redAccent
+      ..strokeWidth = 2.0;
+
+    final double clamped = value.clamp(minVal, maxVal);
+    final double centerY = size.height / 2;
+    const int stepDeg = 5;
+    const double pxPerDeg = 4.0;
+
+    for (int deg = -90; deg <= 90; deg += stepDeg) {
+      final double dy = centerY - (deg - clamped) * pxPerDeg;
+      if (dy < 0 || dy > size.height) continue;
+      final bool isMajor = deg % 15 == 0;
+      final double tickLen = isMajor ? 12.0 : 6.0;
+      final double xStart = isLeftSide ? size.width - tickLen : 0;
+      final double xEnd = isLeftSide ? size.width : tickLen;
+      canvas.drawLine(Offset(xStart, dy), Offset(xEnd, dy), tickPaint);
+
+      if (isMajor) {
+        final tp = TextPainter(
+          text: TextSpan(
+            text: deg.toString(),
+            style: const TextStyle(color: Colors.white70, fontSize: 10),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(
+          canvas,
+          Offset(
+            isLeftSide ? xStart - tp.width - 3 : xEnd + 3,
+            dy - tp.height / 2,
+          ),
+        );
+      }
+    }
+
+    canvas.drawLine(
+      Offset(isLeftSide ? size.width - 16 : 0, centerY),
+      Offset(isLeftSide ? size.width : 16, centerY),
+      centerPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant PitchHudScalePainter oldDelegate) =>
+      oldDelegate.value != value || oldDelegate.isLeftSide != isLeftSide;
 }
 
 class ArtificialHorizonPainter extends CustomPainter {
   final double roll, pitch;
-  ArtificialHorizonPainter({required this.roll, required this.pitch});
+  const ArtificialHorizonPainter({required this.roll, required this.pitch});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.max(1.0, math.min(size.width, size.height) / 2 - 1);
+    final double r = math.min(size.width, size.height) / 2;
+    final Offset center = Offset(size.width / 2, size.height / 2);
 
     canvas.save();
-    canvas.translate(center.dx, center.dy);
     canvas.clipPath(
-        Path()..addOval(Rect.fromCircle(center: Offset.zero, radius: radius)));
+        Path()..addOval(Rect.fromCircle(center: center, radius: r)));
+
+    canvas.translate(center.dx, center.dy);
     canvas.rotate(-roll);
+    final double pitchOffset = (pitch * 57.2958) * 2.2;
+    canvas.translate(0, pitchOffset);
 
-    final double pitchOffset = pitch * 40.0;
-    canvas.drawRect(
-      Rect.fromLTWH(
-          -radius * 2, -radius * 3 + pitchOffset, radius * 4, radius * 3),
-      Paint()..color = const Color(0xFF1E6091),
-    );
-    canvas.drawRect(
-      Rect.fromLTWH(-radius * 2, pitchOffset, radius * 4, radius * 3),
-      Paint()..color = const Color(0xFF6A4A3A),
-    );
-    canvas.drawLine(
-      Offset(-radius * 2, pitchOffset),
-      Offset(radius * 2, pitchOffset),
-      Paint()
-        ..color = Colors.white
-        ..strokeWidth = 2.0,
-    );
+    final Paint skyPaint = Paint()..color = const Color(0xFF0D47A1);
+    final Paint groundPaint = Paint()..color = const Color(0xFF4E342E);
+    final Paint horizonPaint = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 2.0;
 
-    for (int p = -3; p <= 3; p++) {
-      if (p == 0) continue;
-      canvas.drawLine(
-        Offset(-(p.abs() % 2 == 0 ? 20.0 : 10.0) / 2, pitchOffset - (p * 20.0)),
-        Offset((p.abs() % 2 == 0 ? 20.0 : 10.0) / 2, pitchOffset - (p * 20.0)),
-        Paint()
-          ..color = Colors.white70
-          ..strokeWidth = 1.5,
-      );
-    }
+    canvas.drawRect(Rect.fromLTRB(-r * 3, -r * 3, r * 3, 0), skyPaint);
+    canvas.drawRect(Rect.fromLTRB(-r * 3, 0, r * 3, r * 3), groundPaint);
+    canvas.drawLine(Offset(-r * 3, 0), Offset(r * 3, 0), horizonPaint);
+
     canvas.restore();
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.0,
-    );
+
+    final Paint borderPaint = Paint()
+      ..color = Colors.white24
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0;
+    canvas.drawCircle(center, r, borderPaint);
   }
 
   @override
