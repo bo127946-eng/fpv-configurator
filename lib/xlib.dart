@@ -4,17 +4,18 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:usb_serial/usb_serial.dart';
 
 // ==========================================
-// СЕРВИС СВЯЗИ И УТИЛИТЫ (СТРОГО 1 ПОРТ)
+// СЕРВИС СВЯЗИ CDC (ЧЕРЕЗ CdcManager)
 // ==========================================
 class SerialService {
+  static const MethodChannel _methodChannel = MethodChannel('xfire/cdc');
+  static const EventChannel _rxChannel = EventChannel('xfire/cdc_rx');
+
   static bool isConnected = false;
   static bool isBusy = false;
-  static UsbDevice? activeDevice;
-  static UsbPort? usbPort;
-  static StreamSubscription<Uint8List>? usbSubscription;
+  static Map<String, dynamic>? activeDevice;
+  static StreamSubscription<dynamic>? _rxSubscription;
 
   static Future<void> _queue = Future.value();
 
@@ -32,6 +33,7 @@ class SerialService {
     final completer = Completer<T>();
     _queue = _queue.then((_) async {
       isBusy = true;
+      _notifyTelemetry();
       try {
         final result = await action();
         if (!completer.isCompleted) completer.complete(result);
@@ -39,6 +41,7 @@ class SerialService {
         if (!completer.isCompleted) completer.completeError(e, st);
       } finally {
         isBusy = false;
+        _notifyTelemetry();
       }
     });
     return completer.future;
@@ -66,118 +69,116 @@ class SerialService {
     }
   }
 
-  static Future<bool> connectDevice(
-    UsbDevice device, {
-    int baudRate = 115200,
-    bool autoDisconnectIfSame = false,
-  }) {
+  static Future?> findCdcDevice() async {
+    final dynamic res = await _methodChannel
+        .invokeMethod('findCdcDevice')
+        .timeout(const Duration(seconds: 5));
+    if (res is Map) {
+      return Map<String, dynamic>.from(res);
+    }
+    return null;
+  }
+
+  static Future<bool> requestCdcPermission() async {
+    final dynamic granted = await _methodChannel
+        .invokeMethod('requestCdcPermission')
+        .timeout(const Duration(seconds: 35));
+    return granted == true;
+  }
+
+  static Future<bool> connectCdc({bool dtr = true}) {
     return _enqueue<bool>(() async {
-      final bool isSameDevice = isConnected &&
-          activeDevice != null &&
-          usbPort != null &&
-          ((device.deviceId != null && activeDevice!.deviceId == device.deviceId) ||
-              activeDevice!.deviceName == device.deviceName);
+      await _closeInternal(statusMessage: "Connecting CDC...");
 
-      if (isSameDevice && autoDisconnectIfSame) {
-        await _closeInternal(statusMessage: "USB Disconnected");
-        return false;
-      }
-
-      await _closeInternal(statusMessage: "Reconnecting USB...");
-
-      UsbPort? port;
       try {
-        port = await device.create();
-        if (port == null) {
-          lastResponse = "Failed to create USB port";
-          appendLog(">> ERROR: Cannot create port for ${device.deviceName}\n");
-          _notifyTelemetry();
+        Map<String, dynamic>? dev = await findCdcDevice();
+        if (dev == null) {
+          await Future.delayed(const Duration(milliseconds: 200));
+          dev = await findCdcDevice();
+        }
+        if (dev == null) {
+          lastResponse = "CDC device (0483:5740) not found";
+          appendLog(">> ERROR: CDC device not found\n");
           return false;
         }
 
-        final bool opened = await port.open();
-        if (!opened) {
-          try {
-            await port.close();
-          } catch (_) {}
-          lastResponse = "Failed to open serial device";
-          appendLog(">> ERROR: Failed to open serial device (${device.deviceName})\n");
-          _notifyTelemetry();
+        final bool hasPerm = dev['hasPermission'] == true;
+        if (!hasPerm) {
+          final bool granted = await requestCdcPermission();
+          if (!granted) {
+            lastResponse = "USB CDC permission denied";
+            appendLog(">> ERROR: USB CDC permission denied\n");
+            return false;
+          }
+          dev = await findCdcDevice() ?? dev;
+        }
+
+        _startRxStream();
+
+        final dynamic opened = await _methodChannel
+            .invokeMethod('openCdc', {'dtr': dtr})
+            .timeout(const Duration(seconds: 8));
+        if (opened != true) {
+          await _closeInternal(statusMessage: "Failed to open CDC");
+          appendLog(">> ERROR: Failed to open CDC interface\n");
           return false;
         }
 
-        await port.setDTR(true);
-        await port.setRTS(true);
-        await port.setPortParameters(
-          baudRate,
-          UsbPort.DATABITS_8,
-          UsbPort.STOPBITS_1,
-          UsbPort.PARITY_NONE,
-        );
-
-        await Future.delayed(const Duration(milliseconds: 60));
-
-        final Stream<Uint8List>? stream = port.inputStream;
-        if (stream == null) {
-          try {
-            await port.close();
-          } catch (_) {}
-          lastResponse = "Input stream unavailable";
-          appendLog(">> ERROR: USB input stream is null\n");
-          _notifyTelemetry();
-          return false;
-        }
-
-        usbPort = port;
-        activeDevice = device;
+        activeDevice = dev;
         isConnected = true;
-        lastResponse = "Connected: ${device.deviceName}";
-        appendLog(">> CONNECTED: ${device.deviceName} @ $baudRate baud\n");
-
-        usbSubscription = stream.listen(
-          (Uint8List data) => handleIncomingData(data),
-          onError: (Object error) {
-            appendLog(">> USB STREAM ERROR: $error\n");
-            unawaited(disconnect());
-          },
-          onDone: () {
-            appendLog(">> USB STREAM CLOSED\n");
-            unawaited(disconnect());
-          },
-          cancelOnError: true,
-        );
-
-        _notifyTelemetry();
+        final String devLabel =
+            (dev['productName'] as String?) ?? (dev['deviceName'] as String?) ?? "STM32 CDC";
+        lastResponse = "Connected: $devLabel";
+        appendLog(">> CONNECTED CDC: $devLabel\n");
         return true;
       } catch (e) {
-        try {
-          await port?.close();
-        } catch (_) {}
-        usbPort = null;
-        activeDevice = null;
-        isConnected = false;
-        lastResponse = "Serial connection error: $e";
-        appendLog(">> ERROR: Serial connect failed: $e\n");
-        _notifyTelemetry();
+        await _closeInternal(statusMessage: "CDC connection error: $e");
+        appendLog(">> ERROR: CDC connect failed: $e\n");
         return false;
       }
     });
   }
 
+  static void _startRxStream() {
+    _rxSubscription?.cancel();
+    _rxSubscription = _rxChannel.receiveBroadcastStream().listen(
+      (dynamic event) {
+        if (event is Uint8List) {
+          handleIncomingData(event);
+        } else if (event is List<int>) {
+          handleIncomingData(Uint8List.fromList(event));
+        }
+      },
+      onError: (Object error) {
+        appendLog(">> CDC RX ERROR: $error\n");
+        unawaited(disconnect());
+      },
+      onDone: () {
+        if (isConnected) {
+          appendLog(">> CDC RX STREAM CLOSED\n");
+          unawaited(disconnect());
+        }
+      },
+      cancelOnError: true,
+    );
+  }
+
   static Future<bool> sendCommand(String cmd) {
     return _enqueue<bool>(() async {
-      if (!isConnected || usbPort == null) {
-        appendLog(">> ERROR: USB Device not connected (cmd: $cmd)\n");
+      if (!isConnected) {
+        appendLog(">> ERROR: CDC not connected (cmd: $cmd)\n");
         return false;
       }
       try {
         final bytes = Uint8List.fromList(utf8.encode('$cmd\n'));
-        await usbPort!.write(bytes);
+        await _methodChannel
+            .invokeMethod('writeCdc', {'data': bytes})
+            .timeout(const Duration(seconds: 3));
         appendLog(">> $cmd\n");
         return true;
       } catch (e) {
         appendLog(">> WRITE ERROR ($cmd): $e\n");
-        await _closeInternal(statusMessage: "USB Write Error");
+        await _closeInternal(statusMessage: "CDC Write Error");
         return false;
       }
     });
@@ -185,8 +186,8 @@ class SerialService {
 
   static Future<bool> sendBatchConfig(List<String> params) {
     return _enqueue<bool>(() async {
-      if (!isConnected || usbPort == null) {
-        appendLog(">> ERROR: USB Device not connected (batch config)\n");
+      if (!isConnected) {
+        appendLog(">> ERROR: CDC not connected (batch config)\n");
         return false;
       }
       try {
@@ -198,12 +199,15 @@ class SerialService {
         }
         sb.writeln('"');
         final String payload = sb.toString();
-        await usbPort!.write(Uint8List.fromList(utf8.encode(payload)));
+        final bytes = Uint8List.fromList(utf8.encode(payload));
+        await _methodChannel
+            .invokeMethod('writeCdc', {'data': bytes})
+            .timeout(const Duration(seconds: 5));
         appendLog(">> $payload");
         return true;
       } catch (e) {
         appendLog(">> BATCH WRITE ERROR: $e\n");
-        await _closeInternal(statusMessage: "USB Write Error");
+        await _closeInternal(statusMessage: "CDC Write Error");
         return false;
       }
     });
@@ -212,7 +216,7 @@ class SerialService {
   static void handleIncomingData(Uint8List data) {
     if (data.isEmpty) return;
     final String incoming = utf8.decode(data, allowMalformed: true);
-    terminalLog += incoming;
+    if (incoming.isEmpty) return;
 
     final List<String> lines = incoming
         .split(RegExp(r'[\r\n]+'))
@@ -223,16 +227,13 @@ class SerialService {
       lastResponse = lines.last;
     }
 
-    appendLog("");
+    appendLog(incoming);
     _notifyTelemetry();
   }
 
-  static Future<void> _closeInternal({String statusMessage = "USB Disconnected"}) async {
-    final sub = usbSubscription;
-    final port = usbPort;
-
-    usbSubscription = null;
-    usbPort = null;
+  static Future<void> _closeInternal({String statusMessage = "CDC Disconnected"}) async {
+    final sub = _rxSubscription;
+    _rxSubscription = null;
     activeDevice = null;
     isConnected = false;
 
@@ -242,17 +243,11 @@ class SerialService {
       } catch (_) {}
     }
 
-    if (port != null) {
-      try {
-        await port.setDTR(false);
-      } catch (_) {}
-      try {
-        await port.setRTS(false);
-      } catch (_) {}
-      try {
-        await port.close();
-      } catch (_) {}
-    }
+    try {
+      await _methodChannel
+          .invokeMethod('closeCdc')
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {}
 
     lastResponse = statusMessage;
     appendLog(">> $statusMessage\n");
@@ -261,7 +256,7 @@ class SerialService {
 
   static Future<void> disconnect() {
     return _enqueue<void>(() async {
-      await _closeInternal(statusMessage: "USB Disconnected");
+      await _closeInternal(statusMessage: "CDC Disconnected");
     });
   }
 
@@ -273,7 +268,7 @@ class SerialService {
 }
 
 // ==========================================
-// СЕРВИС ПРОШИВКИ ПО DFU (METHOD CHANNEL)
+// СЕРВИС ПРОШИВКИ ПО DFU (ЧЕРЕЗ DfuManager)
 // ==========================================
 class DfuService {
   static const MethodChannel _channel = MethodChannel('xfire/dfu');
@@ -294,23 +289,25 @@ class DfuService {
         final Map args = rawArgs is Map ? rawArgs : const {};
         final status = (args['status'] as String?) ?? 'Прошивка DFU...';
         final rawProg = ((args['progress'] as num?) ?? 0.0).toDouble();
-        final progress = rawProg.isFinite ? rawProg.clamp(0.0, 1.0).toDouble() : 0.0;
+        final progress =
+            rawProg.isFinite ? rawProg.clamp(0.0, 1.0).toDouble() : 0.0;
 
         if (!_progressController.isClosed) {
-          _progressController.add(DfuProgressEvent(status: status, progress: progress));
+          _progressController
+              .add(DfuProgressEvent(status: status, progress: progress));
         }
         _activeOnProgress?.call(status, progress);
       }
     });
   }
 
-  static Future<dynamic> findDfuDevice() async {
+  static Future?> findDfuDevice() async {
     _ensureInitialized();
     final dynamic res = await _channel
         .invokeMethod('findDfuDevice')
         .timeout(const Duration(seconds: 5));
     if (res is Map) {
-      return Map.from(res);
+      return Map<String, dynamic>.from(res);
     }
     return null;
   }
@@ -338,11 +335,12 @@ class DfuService {
     _activeOnProgress = onProgress;
 
     try {
-      if (SerialService.isConnected || SerialService.usbPort != null) {
-        onProgress?.call("Освобождение USB Serial перед DFU...", 0.01);
+      if (SerialService.isConnected || SerialService.activeDevice != null) {
+        onProgress?.call("Освобождение CDC перед DFU...", 0.01);
         try {
-          if (SerialService.isConnected && SerialService.usbPort != null) {
-            await SerialService.sendCommand("stop").timeout(const Duration(milliseconds: 400));
+          if (SerialService.isConnected) {
+            await SerialService.sendCommand("stop")
+                .timeout(const Duration(milliseconds: 400));
           }
         } catch (_) {}
         try {
@@ -352,7 +350,7 @@ class DfuService {
       }
 
       onProgress?.call("Поиск STM32F401 в режиме DFU...", 0.02);
-      final dynamic dev = await findDfuDevice();
+      final Map<String, dynamic>? dev = await findDfuDevice();
       if (dev == null) {
         throw Exception(
           "DFU-устройство не найдено.\nПереведите F401 в DFU (BOOT0=1 + RESET).",
@@ -371,7 +369,8 @@ class DfuService {
       Uint8List firmware = bytes ?? Uint8List(0);
       if (firmware.isEmpty) {
         final ByteData data = await rootBundle.load(assetPath);
-        firmware = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+        firmware =
+            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
       }
       if (firmware.isEmpty) {
         throw Exception("Файл прошивки ($assetPath) пуст.");
@@ -422,7 +421,8 @@ void showAppDialog(
       ),
       content: Text(
         message,
-        style: const TextStyle(fontSize: 17, color: Colors.white70, height: 1.4),
+        style:
+            const TextStyle(fontSize: 17, color: Colors.white70, height: 1.4),
         softWrap: true,
       ),
       actions: [
@@ -482,24 +482,25 @@ class XFireSliderTrackShape extends RectangularSliderTrackShape {
       ..style = PaintingStyle.fill;
     final Radius radius = Radius.circular(trackRect.height / 2);
 
-    final Rect inactiveRect =
-        Rect.fromLTRB(thumbCenter.dx, trackRect.top, trackRect.right, trackRect.bottom);
+    final Rect inactiveRect = Rect.fromLTRB(
+        thumbCenter.dx, trackRect.top, trackRect.right, trackRect.bottom);
     context.canvas.drawRRect(
       RRect.fromRectAndRadius(inactiveRect, radius),
       inactivePaint,
     );
 
     const double dividerWidth = 3.0;
-    final double activeRight = math.max(trackRect.left, thumbCenter.dx - dividerWidth);
-    final Rect activeRect =
-        Rect.fromLTRB(trackRect.left, trackRect.top, activeRight, trackRect.bottom);
+    final double activeRight =
+        math.max(trackRect.left, thumbCenter.dx - dividerWidth);
+    final Rect activeRect = Rect.fromLTRB(
+        trackRect.left, trackRect.top, activeRight, trackRect.bottom);
     context.canvas.drawRRect(
       RRect.fromRectAndRadius(activeRect, radius),
       activePaint,
     );
 
-    final Rect dividerRect =
-        Rect.fromLTRB(activeRight, trackRect.top, thumbCenter.dx, trackRect.bottom);
+    final Rect dividerRect = Rect.fromLTRB(
+        activeRight, trackRect.top, thumbCenter.dx, trackRect.bottom);
     context.canvas.drawRect(dividerRect, dividerPaint);
   }
 }
@@ -564,7 +565,8 @@ class XFireExpansionCard extends StatelessWidget {
             padding: const EdgeInsets.only(top: 4.0),
             child: Text(
               subtitle,
-              style: const TextStyle(fontSize: 14, color: Colors.white70, height: 1.3),
+              style: const TextStyle(
+                  fontSize: 14, color: Colors.white70, height: 1.3),
               softWrap: true,
             ),
           ),
@@ -631,7 +633,8 @@ class XFireActionCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            const Icon(Icons.arrow_forward_ios, size: 17, color: Colors.white54),
+            const Icon(Icons.arrow_forward_ios,
+                size: 17, color: Colors.white54),
           ],
         ),
       ),
@@ -664,7 +667,10 @@ class XFireResetCard extends StatelessWidget {
                 children: [
                   const Text(
                     "Сбросить настройки",
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Colors.white),
+                    style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 17,
+                        color: Colors.white),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -682,7 +688,8 @@ class XFireResetCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            const Icon(Icons.refresh_rounded, size: 22, color: Colors.amberAccent),
+            const Icon(Icons.refresh_rounded,
+                size: 22, color: Colors.amberAccent),
           ],
         ),
       ),
@@ -711,11 +718,11 @@ class _XFireBatchApplyCardState extends State<XFireBatchApplyCard> {
 
   Future<void> _handleTap() async {
     if (_isSending) return;
-    if (!SerialService.isConnected || SerialService.usbPort == null) {
+    if (!SerialService.isConnected) {
       showAppDialog(
         context,
         "Ошибка соединения",
-        "Устройство не подключено\nпо USB!",
+        "Устройство не подключено\nпо USB CDC!",
         isError: true,
       );
       return;
@@ -760,7 +767,10 @@ class _XFireBatchApplyCardState extends State<XFireBatchApplyCard> {
                 children: [
                   const Text(
                     "Применить настройки",
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Colors.white),
+                    style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 17,
+                        color: Colors.white),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -778,7 +788,8 @@ class _XFireBatchApplyCardState extends State<XFireBatchApplyCard> {
               ),
             ),
             const SizedBox(width: 8),
-            const Icon(Icons.arrow_forward_ios, size: 17, color: Colors.white54),
+            const Icon(Icons.arrow_forward_ios,
+                size: 17, color: Colors.white54),
           ],
         ),
       ),
@@ -818,7 +829,8 @@ class _XFireTextHexCardState extends State<XFireTextHexCard> {
   @override
   void didUpdateWidget(covariant XFireTextHexCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialValue != widget.initialValue && _controller.text != widget.initialValue) {
+    if (oldWidget.initialValue != widget.initialValue &&
+        _controller.text != widget.initialValue) {
       _controller.text = widget.initialValue;
     }
   }
@@ -837,7 +849,11 @@ class _XFireTextHexCardState extends State<XFireTextHexCard> {
         children: [
           Text(
             widget.title,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Colors.white, height: 1.25),
+            style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 17,
+                color: Colors.white,
+                height: 1.25),
             softWrap: true,
           ),
           const SizedBox(height: 4),
@@ -854,10 +870,12 @@ class _XFireTextHexCardState extends State<XFireTextHexCard> {
           const SizedBox(height: 10),
           TextField(
             controller: _controller,
-            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9a-fA-FxX]'))],
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9a-fA-FxX]'))
+            ],
             style: const TextStyle(fontFamily: 'monospace', fontSize: 17),
             decoration: const InputDecoration(
-              hintText: "например, 0x1424",
+              hintText: "например, 0x12",
               hintStyle: TextStyle(fontSize: 15),
               isDense: true,
             ),
@@ -873,7 +891,8 @@ class _XFireTextHexCardState extends State<XFireTextHexCard> {
 class XFireFlashCard extends StatefulWidget {
   final String title;
   final String targetName;
-  final Future<void> Function(void Function(String status, double progress) onProgress) onFlash;
+  final Future<void> Function(
+      void Function(String status, double progress) onProgress) onFlash;
 
   const XFireFlashCard({
     super.key,
@@ -913,7 +932,8 @@ class _XFireFlashCardState extends State<XFireFlashCard> {
         if (mounted) {
           setState(() {
             _statusState = status;
-            _progress = prog.isFinite ? prog.clamp(0.0, 1.0).toDouble() : 0.0;
+            _progress =
+                prog.isFinite ? prog.clamp(0.0, 1.0).toDouble() : 0.0;
           });
         }
       });
@@ -922,7 +942,8 @@ class _XFireFlashCardState extends State<XFireFlashCard> {
           _statusState = "Прошивка F401 по DFU завершена\n(v3.22)!";
           _progress = 1.0;
         });
-        showAppDialog(context, "Успех", "${widget.targetName}\nуспешно прошит по DFU!");
+        showAppDialog(
+            context, "Успех", "${widget.targetName}\nуспешно прошит по DFU!");
       }
     } catch (e) {
       if (mounted) {
@@ -962,7 +983,9 @@ class _XFireFlashCardState extends State<XFireFlashCard> {
           color: const Color(0xFF141416),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: _isFlashing ? Colors.amberAccent.withOpacity(0.5) : Colors.white12,
+            color: _isFlashing
+                ? Colors.amberAccent.withOpacity(0.5)
+                : Colors.white12,
           ),
         ),
         child: Material(
@@ -996,7 +1019,9 @@ class _XFireFlashCardState extends State<XFireFlashCard> {
                             Text(
                               _statusState,
                               style: TextStyle(
-                                color: _isFlashing ? Colors.amberAccent : Colors.white70,
+                                color: _isFlashing
+                                    ? Colors.amberAccent
+                                    : Colors.white70,
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
                                 height: 1.3,
@@ -1008,15 +1033,20 @@ class _XFireFlashCardState extends State<XFireFlashCard> {
                       ),
                       const SizedBox(width: 8),
                       Icon(
-                        _isFlashing ? Icons.hourglass_top_rounded : Icons.arrow_forward_ios,
+                        _isFlashing
+                            ? Icons.hourglass_top_rounded
+                            : Icons.arrow_forward_ios,
                         size: _isFlashing ? 24 : 17,
-                        color: _isFlashing ? Colors.amberAccent : Colors.white54,
+                        color:
+                            _isFlashing ? Colors.amberAccent : Colors.white54,
                       ),
                     ],
                   ),
                   const SizedBox(height: 12),
                   LinearProgressIndicator(
-                    value: _isFlashing ? (_progress > 0 ? _progress : null) : 0.0,
+                    value: _isFlashing
+                        ? (_progress > 0 ? _progress : null)
+                        : 0.0,
                     color: Colors.amberAccent,
                     backgroundColor: Colors.white12,
                     minHeight: 7,
@@ -1135,9 +1165,10 @@ class _XFireSliderCardState extends State<XFireSliderCard> {
       clamped = clamped.roundToDouble();
     } else if (widget.divisions > 0) {
       final step = (widget.max - widget.min) / widget.divisions;
-      clamped = (widget.min + ((clamped - widget.min) / step).round() * step)
-          .clamp(widget.min, widget.max)
-          .toDouble();
+      clamped =
+          (widget.min + ((clamped - widget.min) / step).round() * step)
+              .clamp(widget.min, widget.max)
+              .toDouble();
     }
 
     _textController.text = _formatValue(clamped);
@@ -1215,15 +1246,19 @@ class _XFireSliderCardState extends State<XFireSliderCard> {
                           ),
                           inputFormatters: [
                             FilteringTextInputFormatter.allow(
-                              RegExp(_isIntegerRange ? r'^-?\d*' : r'^-?\d*[.,]?\d*'),
+                              RegExp(_isIntegerRange
+                                  ? r'^-?\d*'
+                                  : r'^-?\d*[.,]?\d*'),
                             ),
                           ],
                           decoration: InputDecoration(
                             isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 6),
                             filled: true,
                             fillColor: const Color(0xFF242428),
-                            suffixText: widget.unit.isEmpty ? null : widget.unit,
+                            suffixText:
+                                widget.unit.isEmpty ? null : widget.unit,
                             suffixStyle: const TextStyle(
                               fontSize: 12,
                               color: Colors.blueAccent,
@@ -1231,15 +1266,18 @@ class _XFireSliderCardState extends State<XFireSliderCard> {
                             ),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(9),
-                              borderSide: const BorderSide(color: Colors.blueAccent),
+                              borderSide:
+                                  const BorderSide(color: Colors.blueAccent),
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(9),
-                              borderSide: const BorderSide(color: Colors.blueAccent),
+                              borderSide:
+                                  const BorderSide(color: Colors.blueAccent),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(9),
-                              borderSide: const BorderSide(color: Colors.blueAccent, width: 1.5),
+                              borderSide: const BorderSide(
+                                  color: Colors.blueAccent, width: 1.5),
                             ),
                           ),
                           onSubmitted: (_) => _commitInput(),
@@ -1249,11 +1287,13 @@ class _XFireSliderCardState extends State<XFireSliderCard> {
                         onTap: _startEditing,
                         borderRadius: BorderRadius.circular(9),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 11, vertical: 6),
                           decoration: BoxDecoration(
                             color: Colors.blueAccent.withOpacity(0.18),
                             borderRadius: BorderRadius.circular(9),
-                            border: Border.all(color: Colors.blueAccent.withOpacity(0.35)),
+                            border: Border.all(
+                                color: Colors.blueAccent.withOpacity(0.35)),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -1268,7 +1308,8 @@ class _XFireSliderCardState extends State<XFireSliderCard> {
                                 softWrap: true,
                               ),
                               const SizedBox(width: 5),
-                              const Icon(Icons.edit, size: 13, color: Colors.blueAccent),
+                              const Icon(Icons.edit,
+                                  size: 13, color: Colors.blueAccent),
                             ],
                           ),
                         ),
@@ -1284,8 +1325,10 @@ class _XFireSliderCardState extends State<XFireSliderCard> {
                   data: SliderTheme.of(context).copyWith(
                     trackShape: XFireSliderTrackShape(),
                     trackHeight: 7.0,
-                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 21.0),
-                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 11.0),
+                    overlayShape:
+                        const RoundSliderOverlayShape(overlayRadius: 21.0),
+                    thumbShape:
+                        const RoundSliderThumbShape(enabledThumbRadius: 11.0),
                   ),
                   child: Slider(
                     value: clampedValue,
@@ -1354,7 +1397,10 @@ class XFireSwitchCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Switch(value: value, onChanged: onChanged, activeTrackColor: Colors.blueAccent),
+          Switch(
+              value: value,
+              onChanged: onChanged,
+              activeTrackColor: Colors.blueAccent),
         ],
       ),
     );
@@ -1409,7 +1455,8 @@ class XFireSegmentedCard extends StatelessWidget {
           LayoutBuilder(
             builder: (context, constraints) {
               return ToggleButtons(
-                isSelected: List.generate(options.length, (i) => i == selectedIndex),
+                isSelected:
+                    List.generate(options.length, (i) => i == selectedIndex),
                 onPressed: onSelected,
                 borderRadius: BorderRadius.circular(10),
                 selectedColor: Colors.white,
@@ -1417,16 +1464,21 @@ class XFireSegmentedCard extends StatelessWidget {
                 color: Colors.white70,
                 constraints: BoxConstraints(
                   minHeight: 44,
-                  minWidth: math.max(0.0, (constraints.maxWidth - (count - 1)) / count),
+                  minWidth: math.max(
+                      0.0, (constraints.maxWidth - (count - 1)) / count),
                 ),
                 children: options
                     .map(
                       (opt) => Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 5),
                         child: Text(
                           opt,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, height: 1.2),
+                          style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              height: 1.2),
                           softWrap: true,
                         ),
                       ),
@@ -1528,13 +1580,16 @@ class _PidAxisCardWidgetState extends State<PidAxisCardWidget> {
   void didUpdateWidget(covariant PidAxisCardWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!_kpFocus.hasFocus && oldWidget.kp != widget.kp) {
-      _kpController.text = _format(widget.kp, widget.kpMin, widget.kpMax, widget.kpDecimals);
+      _kpController.text =
+          _format(widget.kp, widget.kpMin, widget.kpMax, widget.kpDecimals);
     }
     if (!_kiFocus.hasFocus && oldWidget.ki != widget.ki) {
-      _kiController.text = _format(widget.ki, widget.kiMin, widget.kiMax, widget.kiDecimals);
+      _kiController.text =
+          _format(widget.ki, widget.kiMin, widget.kiMax, widget.kiDecimals);
     }
     if (!_kdFocus.hasFocus && oldWidget.kd != widget.kd) {
-      _kdController.text = _format(widget.kd, widget.kdMin, widget.kdMax, widget.kdDecimals);
+      _kdController.text =
+          _format(widget.kd, widget.kdMin, widget.kdMax, widget.kdDecimals);
     }
   }
 
@@ -1550,16 +1605,22 @@ class _PidAxisCardWidgetState extends State<PidAxisCardWidget> {
   }
 
   void _applyValues({String? kpText, String? kiText, String? kdText}) {
-    final parsedKp =
-        double.tryParse((kpText ?? _kpController.text).trim().replaceAll(',', '.')) ?? widget.kp;
-    final parsedKi =
-        double.tryParse((kiText ?? _kiController.text).trim().replaceAll(',', '.')) ?? widget.ki;
-    final parsedKd =
-        double.tryParse((kdText ?? _kdController.text).trim().replaceAll(',', '.')) ?? widget.kd;
+    final parsedKp = double.tryParse(
+            (kpText ?? _kpController.text).trim().replaceAll(',', '.')) ??
+        widget.kp;
+    final parsedKi = double.tryParse(
+            (kiText ?? _kiController.text).trim().replaceAll(',', '.')) ??
+        widget.ki;
+    final parsedKd = double.tryParse(
+            (kdText ?? _kdController.text).trim().replaceAll(',', '.')) ??
+        widget.kd;
 
-    final nextKp = _normalize(parsedKp, widget.kpMin, widget.kpMax, widget.kpDecimals);
-    final nextKi = _normalize(parsedKi, widget.kiMin, widget.kiMax, widget.kiDecimals);
-    final nextKd = _normalize(parsedKd, widget.kdMin, widget.kdMax, widget.kdDecimals);
+    final nextKp =
+        _normalize(parsedKp, widget.kpMin, widget.kpMax, widget.kpDecimals);
+    final nextKi =
+        _normalize(parsedKi, widget.kiMin, widget.kiMax, widget.kiDecimals);
+    final nextKd =
+        _normalize(parsedKd, widget.kdMin, widget.kdMax, widget.kdDecimals);
 
     _kpController.text = nextKp.toStringAsFixed(widget.kpDecimals);
     _kiController.text = nextKi.toStringAsFixed(widget.kiDecimals);
@@ -1592,7 +1653,8 @@ class _PidAxisCardWidgetState extends State<PidAxisCardWidget> {
               labelStyle: const TextStyle(fontSize: 13),
               isDense: true,
             ),
-            keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: false),
+            keyboardType:
+                const TextInputType.numberWithOptions(decimal: true, signed: false),
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
             ],
@@ -1601,7 +1663,8 @@ class _PidAxisCardWidgetState extends State<PidAxisCardWidget> {
           const SizedBox(height: 4),
           Text(
             "${minVal.toStringAsFixed(decimals)}..${maxVal.toStringAsFixed(decimals)}",
-            style: const TextStyle(fontSize: 11, color: Colors.white54, fontFamily: 'monospace'),
+            style: const TextStyle(
+                fontSize: 11, color: Colors.white54, fontFamily: 'monospace'),
             softWrap: true,
           ),
         ],
@@ -1617,7 +1680,8 @@ class _PidAxisCardWidgetState extends State<PidAxisCardWidget> {
         children: [
           Text(
             widget.axisName,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Colors.white),
+            style: const TextStyle(
+                fontWeight: FontWeight.bold, fontSize: 17, color: Colors.white),
             softWrap: true,
           ),
           const SizedBox(height: 4),
@@ -1699,10 +1763,12 @@ class RtxLinkCalculatorCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String distFormatted =
-        distKm >= 1.0 ? "${distKm.toStringAsFixed(2)} км" : "${(distKm * 1000).toStringAsFixed(0)} м";
-    final String bitRateStr =
-        bitRate >= 1000 ? "${(bitRate / 1000).toStringAsFixed(1)} kbps" : "${bitRate.toStringAsFixed(0)} bps";
+    final String distFormatted = distKm >= 1.0
+        ? "${distKm.toStringAsFixed(2)} км"
+        : "${(distKm * 1000).toStringAsFixed(0)} м";
+    final String bitRateStr = bitRate >= 1000
+        ? "${(bitRate / 1000).toStringAsFixed(1)} kbps"
+        : "${bitRate.toStringAsFixed(0)} bps";
 
     return Container(
       padding: const EdgeInsets.all(15.0),
@@ -1728,7 +1794,8 @@ class RtxLinkCalculatorCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             distFormatted,
-            style: TextStyle(fontSize: 38, fontWeight: FontWeight.bold, color: themeColor),
+            style: TextStyle(
+                fontSize: 38, fontWeight: FontWeight.bold, color: themeColor),
           ),
           const SizedBox(height: 12),
           const Divider(color: Colors.white12),
@@ -1743,14 +1810,18 @@ class RtxLinkCalculatorCard extends StatelessWidget {
                   const Expanded(
                     child: Text(
                       "Чувствительность приемника\n(Sensitivity):",
-                      style: TextStyle(fontSize: 15, color: Colors.white70, height: 1.25),
+                      style: TextStyle(
+                          fontSize: 15, color: Colors.white70, height: 1.25),
                       softWrap: true,
                     ),
                   ),
                   const SizedBox(width: 8),
                   Text(
                     "${sensitivity.toStringAsFixed(1)} dBm",
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.cyanAccent),
+                    style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.cyanAccent),
                   ),
                 ],
               ),
@@ -1775,14 +1846,18 @@ class RtxLinkCalculatorCard extends StatelessWidget {
                   const Expanded(
                     child: Text(
                       "Скорость по воздуху\n(Air Data Rate):",
-                      style: TextStyle(fontSize: 15, color: Colors.white70, height: 1.25),
+                      style: TextStyle(
+                          fontSize: 15, color: Colors.white70, height: 1.25),
                       softWrap: true,
                     ),
                   ),
                   const SizedBox(width: 8),
                   Text(
                     bitRateStr,
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.blueAccent),
+                    style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.blueAccent),
                   ),
                 ],
               ),
@@ -1810,7 +1885,9 @@ class DipoleAntennaBlock extends StatelessWidget {
   final double sleeveThicknessMm, dipoleTubeDiameterMm, dipoleTopWireSqMm;
   final Map<String, dynamic> antResults;
   final ValueChanged<bool> onSleeveToggle;
-  final ValueChanged<double> onSleeveThickChanged, onTubeDiamChanged, onTopWireChanged;
+  final ValueChanged<double> onSleeveThickChanged,
+      onTubeDiamChanged,
+      onTopWireChanged;
   final ValueChanged<double>? onSleeveThickEnd, onTubeDiamEnd, onTopWireEnd;
 
   const DipoleAntennaBlock({
@@ -1842,7 +1919,10 @@ class DipoleAntennaBlock extends StatelessWidget {
             children: [
               const Text(
                 "Графический расчет плеч диполя",
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Colors.cyanAccent),
+                style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 17,
+                    color: Colors.cyanAccent),
                 softWrap: true,
               ),
               const SizedBox(height: 12),
@@ -1853,7 +1933,10 @@ class DipoleAntennaBlock extends StatelessWidget {
                     children: [
                       const Text(
                         "Штыревой диполь",
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.cyanAccent),
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.cyanAccent),
                         softWrap: true,
                       ),
                       const SizedBox(height: 6),
@@ -1865,20 +1948,25 @@ class DipoleAntennaBlock extends StatelessWidget {
                           border: Border.all(color: Colors.white12),
                         ),
                         child: CustomPaint(
-                          painter: DipoleSchematicPainter(hasSleeve: hasProtectiveSleeve),
+                          painter:
+                              DipoleSchematicPainter(hasSleeve: hasProtectiveSleeve),
                           size: const Size(double.infinity, 125),
                         ),
                       ),
                       const SizedBox(height: 8),
                       Text(
                         "Верхнее плечо: ${(antResults['dipoleArmTopMm'] as double).toStringAsFixed(1)} мм",
-                        style: const TextStyle(fontSize: 15, color: Colors.white70),
+                        style: const TextStyle(
+                            fontSize: 15, color: Colors.white70),
                         softWrap: true,
                       ),
                       const SizedBox(height: 2),
                       Text(
                         "Нижнее плечо: ${(antResults['dipoleArmBotMm'] as double).toStringAsFixed(1)} мм",
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
+                        style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white),
                         softWrap: true,
                       ),
                     ],
@@ -1935,7 +2023,7 @@ class DipoleAntennaBlock extends StatelessWidget {
             onSleeveThickChanged(1.0);
             onTubeDiamChanged(3.0);
             onTopWireChanged(1.0);
-            SerialService.sendCommand("default dipole");
+            unawaited(SerialService.sendCommand("default dipole"));
           },
         ),
         XFireBatchApplyCard(
@@ -1979,7 +2067,10 @@ class KharchenkoAntennaBlock extends StatelessWidget {
             children: [
               const Text(
                 "Графический расчет антенны Харченко",
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Colors.amberAccent),
+                style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 17,
+                    color: Colors.amberAccent),
                 softWrap: true,
               ),
               const SizedBox(height: 12),
@@ -1990,7 +2081,10 @@ class KharchenkoAntennaBlock extends StatelessWidget {
                     children: [
                       const Text(
                         "Антенна Харченко",
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.amberAccent),
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.amberAccent),
                         softWrap: true,
                       ),
                       const SizedBox(height: 6),
@@ -2015,7 +2109,10 @@ class KharchenkoAntennaBlock extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text(
                         "Сторона: ${(antResults['kharchenkoSideMm'] as double).toStringAsFixed(1)} мм",
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
+                        style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white),
                         softWrap: true,
                       ),
                     ],
@@ -2040,7 +2137,7 @@ class KharchenkoAntennaBlock extends StatelessWidget {
           hint: "Сброс геометрии антенны\nХарченко по умолчанию",
           onReset: () {
             onKharcChanged(2.0);
-            SerialService.sendCommand("default kharchenko");
+            unawaited(SerialService.sendCommand("default kharchenko"));
           },
         ),
         XFireBatchApplyCard(
@@ -2074,7 +2171,10 @@ class DipoleSchematicPainter extends CustomPainter {
         ..style = PaintingStyle.fill;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset(cx, size.height / 2), width: 14, height: size.height - 10),
+          Rect.fromCenter(
+              center: Offset(cx, size.height / 2),
+              width: 14,
+              height: size.height - 10),
           const Radius.circular(6),
         ),
         sleevePaint,
@@ -2089,7 +2189,8 @@ class DipoleSchematicPainter extends CustomPainter {
         ..color = Colors.blueAccent
         ..strokeWidth = 5.0,
     );
-    canvas.drawCircle(Offset(cx, size.height / 2), 3, Paint()..color = Colors.redAccent);
+    canvas.drawCircle(
+        Offset(cx, size.height / 2), 3, Paint()..color = Colors.redAccent);
 
     textPainter.text = const TextSpan(
       text: "Верхнее\nплечо",
@@ -2107,7 +2208,8 @@ class DipoleSchematicPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant DipoleSchematicPainter oldDelegate) => oldDelegate.hasSleeve != hasSleeve;
+  bool shouldRepaint(covariant DipoleSchematicPainter oldDelegate) =>
+      oldDelegate.hasSleeve != hasSleeve;
 }
 
 class KharchenkoSchematicPainter extends CustomPainter {
@@ -2134,12 +2236,14 @@ class KharchenkoSchematicPainter extends CustomPainter {
       ..close();
 
     canvas.drawPath(path, paint);
-    canvas.drawCircle(Offset(cx, cy + sizeDiamond), 3, Paint()..color = Colors.redAccent);
+    canvas.drawCircle(
+        Offset(cx, cy + sizeDiamond), 3, Paint()..color = Colors.redAccent);
 
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
     textPainter.text = const TextSpan(
       text: "λ/4",
-      style: TextStyle(color: Colors.cyanAccent, fontSize: 14, fontWeight: FontWeight.bold),
+      style: TextStyle(
+          color: Colors.cyanAccent, fontSize: 14, fontWeight: FontWeight.bold),
     );
     textPainter.layout();
     textPainter.paint(canvas, Offset(cx + 8, cy - 28));
@@ -2179,15 +2283,19 @@ class PitchHudScalePainter extends CustomPainter {
 
     for (int i = 0; i <= 6; i++) {
       final double v = minVal + (range / 6) * i;
-      final double y = size.height - 14 - ((v - minVal) / range) * (size.height - 28);
-      canvas.drawLine(Offset(x, y), Offset(isLeftSide ? x - 6 : x + 6, y), paintLine);
+      final double y =
+          size.height - 14 - ((v - minVal) / range) * (size.height - 28);
+      canvas.drawLine(
+          Offset(x, y), Offset(isLeftSide ? x - 6 : x + 6, y), paintLine);
 
       paintText.text = TextSpan(
         text: "${v.toInt()}°",
-        style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+        style: const TextStyle(
+            color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
       );
       paintText.layout();
-      paintText.paint(canvas, Offset(isLeftSide ? x - 38 : x + 10, y - 7));
+      paintText.paint(
+          canvas, Offset(isLeftSide ? x - 38 : x + 10, y - 7));
     }
 
     final double clampedVal = value.clamp(minVal, maxVal);
@@ -2244,24 +2352,29 @@ class YawHudScalePainter extends CustomPainter {
     const double margin = 36.0;
     final double y = isTop ? 14.0 : size.height - 14.0;
 
-    canvas.drawLine(Offset(margin, y), Offset(size.width - margin, y), paintLine);
+    canvas.drawLine(
+        Offset(margin, y), Offset(size.width - margin, y), paintLine);
     final double rawRange = maxVal - minVal;
     final double range = rawRange.abs() < 1e-6 ? 1.0 : rawRange;
 
     for (int i = 0; i <= 4; i++) {
       final double v = minVal + (range / 4) * i;
-      final double x = margin + ((v - minVal) / range) * (size.width - (margin * 2));
-      canvas.drawLine(Offset(x, y), Offset(x, y + (isTop ? -5 : 5)), paintLine);
+      final double x =
+          margin + ((v - minVal) / range) * (size.width - (margin * 2));
+      canvas.drawLine(
+          Offset(x, y), Offset(x, y + (isTop ? -5 : 5)), paintLine);
       paintText.text = TextSpan(
         text: "${v.toInt()}°",
-        style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+        style: const TextStyle(
+            color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
       );
       paintText.layout();
       paintText.paint(canvas, Offset(x - 14, y + (isTop ? -20 : 6)));
     }
 
-    final double currentX =
-        margin + ((value.clamp(minVal, maxVal) - minVal) / range) * (size.width - (margin * 2));
+    final double currentX = margin +
+        ((value.clamp(minVal, maxVal) - minVal) / range) *
+            (size.width - (margin * 2));
 
     final path = Path();
     if (isTop) {
@@ -2298,12 +2411,14 @@ class ArtificialHorizonPainter extends CustomPainter {
 
     canvas.save();
     canvas.translate(center.dx, center.dy);
-    canvas.clipPath(Path()..addOval(Rect.fromCircle(center: Offset.zero, radius: radius)));
+    canvas.clipPath(
+        Path()..addOval(Rect.fromCircle(center: Offset.zero, radius: radius)));
     canvas.rotate(-roll);
 
     final double pitchOffset = pitch * 40.0;
     canvas.drawRect(
-      Rect.fromLTWH(-radius * 2, -radius * 3 + pitchOffset, radius * 4, radius * 3),
+      Rect.fromLTWH(
+          -radius * 2, -radius * 3 + pitchOffset, radius * 4, radius * 3),
       Paint()..color = const Color(0xFF1E6091),
     );
     canvas.drawRect(
@@ -2321,8 +2436,10 @@ class ArtificialHorizonPainter extends CustomPainter {
     for (int p = -3; p <= 3; p++) {
       if (p == 0) continue;
       canvas.drawLine(
-        Offset(-(p.abs() % 2 == 0 ? 20.0 : 10.0) / 2, pitchOffset - (p * 20.0)),
-        Offset((p.abs() % 2 == 0 ? 20.0 : 10.0) / 2, pitchOffset - (p * 20.0)),
+        Offset(-(p.abs() % 2 == 0 ? 20.0 : 10.0) / 2,
+            pitchOffset - (p * 20.0)),
+        Offset((p.abs() % 2 == 0 ? 20.0 : 10.0) / 2,
+            pitchOffset - (p * 20.0)),
         Paint()
           ..color = Colors.white70
           ..strokeWidth = 1.5,
