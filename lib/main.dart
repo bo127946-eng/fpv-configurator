@@ -256,13 +256,13 @@ class _MainContainerState extends State<MainContainer> {
       if (mounted) setState(() {});
     });
 
-    // Периодическая проверка наличия HID-устройства на шине USB OTG
     _presenceTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
       if (!SerialService.isConnected || SerialService.isBusy) return;
       try {
         final devs = await SerialService.listHidDevices();
         final activeId = SerialService.activeDevice?.deviceId;
-        final stillPresent = devs.any((d) => activeId == null || d.deviceId == activeId);
+        final stillPresent =
+            devs.any((d) => activeId == null || d.deviceId == activeId);
         if (!stillPresent && SerialService.isConnected) {
           await SerialService.disconnect();
           if (mounted) setState(() {});
@@ -346,7 +346,9 @@ class _MainContainerState extends State<MainContainer> {
     try {
       final List<HidDeviceInfo> devices = await SerialService.listHidDevices();
       if (devices.isEmpty) {
-        SerialService.appendLog(">> ERROR: No USB HID devices (XFire 0x1209:0xAF11) found\n");
+        SerialService.appendLog(
+          ">> ERROR: No USB HID devices (XFire 0x1209:0xAF11) found\n",
+        );
         if (mounted) {
           showAppDialog(
             context,
@@ -633,7 +635,8 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
                     ),
                     const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                       decoration: BoxDecoration(
                         color: Colors.blueAccent.withOpacity(0.2),
                         borderRadius: BorderRadius.circular(8),
@@ -652,7 +655,8 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
                 const SizedBox(height: 10),
                 const Text(
                   'Аппаратно-программная экосистема\nдля управления дронами (USB HID 64B).\nМоторы: 2312, Пропы: 9450, 4S, LoRa RTX.',
-                  style: TextStyle(fontSize: 17, color: Colors.white70, height: 1.45),
+                  style:
+                      TextStyle(fontSize: 17, color: Colors.white70, height: 1.45),
                   softWrap: true,
                 ),
               ],
@@ -806,11 +810,14 @@ class _ProfilesTabState extends State<ProfilesTab> {
     final double totalThrustGrams = thrustPerMotorGrams * 4.0;
     final double twr = totalThrustGrams / _auwGrams;
 
-    final double hoverThrustRatio = (_auwGrams / totalThrustGrams).clamp(0.12, 0.90);
-    final double hoverThrottle = (hoverThrustRatio * 100.0 * 1.18).clamp(15.0, 90.0);
+    final double hoverThrustRatio =
+        (_auwGrams / totalThrustGrams).clamp(0.12, 0.90);
+    final double hoverThrottle =
+        (hoverThrustRatio * 100.0 * 1.18).clamp(15.0, 90.0);
 
     final double frameRadiusM = _frameSizeMm / 2000.0;
-    final double momentOfInertia = totalWeightKg * math.pow(frameRadiusM, 2).toDouble();
+    final double momentOfInertia =
+        totalWeightKg * math.pow(frameRadiusM, 2).toDouble();
     final double behaviorMultiplier =
         _behaviorIndex == 0 ? 0.8 : (_behaviorIndex == 1 ? 1.0 : 1.35);
 
@@ -841,11 +848,13 @@ class _ProfilesTabState extends State<ProfilesTab> {
 
     final double loadVoltage = ocVoltageNominal - (hoverAmps * rInt);
     final double loadVPerCell = loadVoltage / _batteryCells;
-    final double batteryThermalLossWatts = math.pow(hoverAmps, 2).toDouble() * rInt;
+    final double batteryThermalLossWatts =
+        math.pow(hoverAmps, 2).toDouble() * rInt;
 
     final double cutoffOcvPerCell =
         cutoffLoadVoltagePerCell + (hoverAmps * rInt / _batteryCells);
-    final double usableOcvSpan = (4.2 - cutoffOcvPerCell.clamp(3.5, 4.1)).clamp(0.0, 0.7);
+    final double usableOcvSpan =
+        (4.2 - cutoffOcvPerCell.clamp(3.5, 4.1)).clamp(0.0, 0.7);
     final double usableFraction = (usableOcvSpan / 0.7).clamp(0.05, 0.88);
     final double usableBatteryAh = (_batteryMah / 1000.0) * usableFraction;
 
@@ -853,9 +862,11 @@ class _ProfilesTabState extends State<ProfilesTab> {
 
     const double tiltAngleRad30 = 30.0 * math.pi / 180.0;
     final double thrustMultiplier30 = 1.0 / math.cos(tiltAngleRad30);
-    final double powerMultiplier30 = math.pow(thrustMultiplier30, 1.5).toDouble();
+    final double powerMultiplier30 =
+        math.pow(thrustMultiplier30, 1.5).toDouble();
     final double flightAmps30 = hoverAmps * powerMultiplier30;
-    final double dynamicFlightMinutes = (usableBatteryAh / flightAmps30) * 60.0 * 0.90;
+    final double dynamicFlightMinutes =
+        (usableBatteryAh / flightAmps30) * 60.0 * 0.90;
 
     final double tiltRad = _calcMaxTilt * math.pi / 180.0;
     final double maxTiltAmps =
@@ -863,11 +874,16 @@ class _ProfilesTabState extends State<ProfilesTab> {
     final double maxTiltVoltage = ocVoltageNominal - (maxTiltAmps * rInt);
 
     final double climbPowerMech = totalWeightKg * 9.81 * _calcMaxVz;
-    final double totalClimbEscPower = pEscIn + (climbPowerMech / (etaMotor * etaEsc));
-    final double aClimb = rInt, bClimb = -ocVoltageNominal, cClimb = totalClimbEscPower;
+    final double totalClimbEscPower =
+        pEscIn + (climbPowerMech / (etaMotor * etaEsc));
+    final double aClimb = rInt,
+        bClimb = -ocVoltageNominal,
+        cClimb = totalClimbEscPower;
     final double discClimb = (bClimb * bClimb) - (4 * aClimb * cClimb);
     double maxVzAmps = hoverAmps * 1.6;
-    if (discClimb >= 0) maxVzAmps = (-bClimb - math.sqrt(discClimb)) / (2 * aClimb);
+    if (discClimb >= 0) {
+      maxVzAmps = (-bClimb - math.sqrt(discClimb)) / (2 * aClimb);
+    }
     final double maxVzVoltage = ocVoltageNominal - (maxVzAmps * rInt);
 
     final double baseKp =
@@ -875,8 +891,10 @@ class _ProfilesTabState extends State<ProfilesTab> {
     const double baseKi = 0.010;
     final double baseKd = (baseKp * 0.035).clamp(0.005, 0.050);
 
-    final double rollPitchKp = double.parse((baseKp * behaviorMultiplier).toStringAsFixed(3));
-    final double rollPitchKd = double.parse((baseKd * behaviorMultiplier).toStringAsFixed(3));
+    final double rollPitchKp =
+        double.parse((baseKp * behaviorMultiplier).toStringAsFixed(3));
+    final double rollPitchKd =
+        double.parse((baseKd * behaviorMultiplier).toStringAsFixed(3));
     final double yawKp = (rollPitchKp * 1.2).clamp(0.3, 1.5);
     final double yawKd = (rollPitchKd * 0.4).clamp(0.0, 0.025);
 
@@ -974,7 +992,8 @@ class _ProfilesTabState extends State<ProfilesTab> {
               commandName: "prop_blades",
               options: const ["2 лопасти", "3 лопасти"],
               selectedIndex: _bladesCount == 2 ? 0 : 1,
-              onSelected: (val) => setState(() => _bladesCount = val == 0 ? 2.0 : 3.0),
+              onSelected: (val) =>
+                  setState(() => _bladesCount = val == 0 ? 2.0 : 3.0),
             ),
             XFireSliderCard(
               title: "KV двигателя",
@@ -1113,7 +1132,11 @@ class _ProfilesTabState extends State<ProfilesTab> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                _calcResultRow("Тяговооруженность (TWR):", "${optimal['twr']} : 1", Colors.white),
+                _calcResultRow(
+                  "Тяговооруженность (TWR):",
+                  "${optimal['twr']} : 1",
+                  Colors.white,
+                ),
                 _calcResultRow(
                   "Газ висения\n(Hover Throttle):",
                   "${optimal['hover_throttle']} %",
@@ -1254,7 +1277,8 @@ class _ProfilesTabState extends State<ProfilesTab> {
           Expanded(
             child: Text(
               label,
-              style: const TextStyle(fontSize: 16, color: Colors.white70, height: 1.3),
+              style: const TextStyle(
+                  fontSize: 16, color: Colors.white70, height: 1.3),
               softWrap: true,
             ),
           ),
@@ -1369,16 +1393,18 @@ class DfuDiagnosticsPanel extends StatelessWidget {
     if (err == null || err.isEmpty) return "";
     final lower = err.toLowerCase();
     if (lower.contains("getstatus")) {
-      return "Причина: хост отправил DFU_GETSTATUS до выдачи/подтверждения USB-разрешения или контроллер не ответил.\n"
+      return "Причина: контроллер DFU не ответил на DFU_GETSTATUS или USB-разрешение ещё не выдано.\n"
           "Проверьте:\n"
-          "1) В MainActivity перед DFU_GETSTATUS должно быть ожидание результата requestHidPermission/requestDfuPermission.\n"
-          "2) Плата в ROM DFU (BOOT0=1 при подаче питания), HID-сессия закрыта.\n"
+          "1) HID-сессия закрыта до начала DFU.\n"
+          "2) STM32F411 в ROM DFU (BOOT0=1 + RESET).\n"
           "3) OTG-кабель и питание 5V без просадок.";
     }
     if (lower.contains("dnload")) {
       return "Причина: ошибка передачи блока прошивки (DFU_DNLOAD) или записи сектора Flash STM32F411.";
     }
-    if (lower.contains("detach") || lower.contains("claim") || lower.contains("interface")) {
+    if (lower.contains("detach") ||
+        lower.contains("claim") ||
+        lower.contains("interface")) {
       return "Причина: не удалось захватить USB DFU интерфейс Android (проверьте разрешение USB Host и освобождение HID-сессии).";
     }
     if (lower.contains("not found") || lower.contains("не найден")) {
@@ -1421,7 +1447,8 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                   decoration: BoxDecoration(
                     color: _accentColor.withOpacity(0.18),
                     borderRadius: BorderRadius.circular(8),
@@ -1465,7 +1492,8 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: Colors.orangeAccent.withOpacity(0.12),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.orangeAccent.withOpacity(0.45)),
+                  border:
+                      Border.all(color: Colors.orangeAccent.withOpacity(0.45)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1538,7 +1566,8 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: Colors.redAccent.withOpacity(0.12),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.redAccent.withOpacity(0.45)),
+                  border:
+                      Border.all(color: Colors.redAccent.withOpacity(0.45)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1582,7 +1611,8 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                     icon: const Icon(Icons.usb_rounded, size: 18),
                     label: Text(
                       isScanningUsb ? "Поиск HID/DFU..." : "Проверить HID / DFU",
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.bold),
                     ),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.amberAccent,
@@ -1599,7 +1629,8 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.cyanAccent,
                     side: const BorderSide(color: Colors.white24),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
@@ -1622,18 +1653,23 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                           Clipboard.setData(ClipboardData(text: fullLogText));
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              content: Text("Лог диагностики DFU / HID скопирован"),
+                              content:
+                                  Text("Лог диагностики DFU / HID скопирован"),
                               duration: Duration(seconds: 2),
                             ),
                           );
                         },
-                  icon: const Icon(Icons.copy_rounded, size: 18, color: Colors.white70),
-                  label: const Text("Копировать лог", style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  icon: const Icon(Icons.copy_rounded,
+                      size: 18, color: Colors.white70),
+                  label: const Text("Копировать лог",
+                      style: TextStyle(color: Colors.white70, fontSize: 13)),
                 ),
                 TextButton.icon(
                   onPressed: entries.isEmpty ? null : onClearLog,
-                  icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.white70),
-                  label: const Text("Очистить", style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  icon: const Icon(Icons.delete_outline_rounded,
+                      size: 18, color: Colors.white70),
+                  label: const Text("Очистить",
+                      style: TextStyle(color: Colors.white70, fontSize: 13)),
                 ),
               ],
             ),
@@ -1844,23 +1880,33 @@ class _SettingsTabState extends State<SettingsTab> {
 
   String _inferDfuStage(String msg) {
     final lower = msg.toLowerCase();
-    if (lower.contains("hid") || lower.contains("закрытие") || lower.contains("освобождение")) {
+    if (lower.contains("hid") ||
+        lower.contains("закрытие") ||
+        lower.contains("освобождение")) {
       return "HID_CHECK";
     }
-    if (lower.contains("поиск") || lower.contains("find") || lower.contains("device")) {
+    if (lower.contains("поиск") ||
+        lower.contains("find") ||
+        lower.contains("device")) {
       return "USB_DISCOVERY";
     }
     if (lower.contains("getstatus")) return "DFU_GETSTATUS";
     if (lower.contains("clrstatus")) return "DFU_CLRSTATUS";
     if (lower.contains("abort")) return "DFU_ABORT";
     if (lower.contains("erase") || lower.contains("стиран")) return "DFU_ERASE";
-    if (lower.contains("dnload") || lower.contains("запис") || lower.contains("блок")) {
+    if (lower.contains("dnload") ||
+        lower.contains("запис") ||
+        lower.contains("блок")) {
       return "DFU_DNLOAD";
     }
-    if (lower.contains("manifest") || lower.contains("перезагруз") || lower.contains("reset")) {
+    if (lower.contains("manifest") ||
+        lower.contains("перезагруз") ||
+        lower.contains("reset")) {
       return "DFU_MANIFEST";
     }
-    if (lower.contains("успеш") || lower.contains("done") || lower.contains("complete")) {
+    if (lower.contains("успеш") ||
+        lower.contains("done") ||
+        lower.contains("complete")) {
       return "COMPLETE";
     }
     return "DFU_TRANSFER";
@@ -1893,11 +1939,13 @@ class _SettingsTabState extends State<SettingsTab> {
     });
   }
 
-  Future<(List<String>, List<String>)> _inspectHidAndDfuBus() async {
+  Future>> _inspectHidAndDfuBus() async {
     final warnings = <String>[];
     final summary = <String>[];
 
-    if (SerialService.isConnected || SerialService.isHidOpen || SerialService.activeDevice != null) {
+    if (SerialService.isConnected ||
+        SerialService.isHidOpen ||
+        SerialService.activeDevice != null) {
       warnings.add(
         "HID-сессия активна (${_getHidStateSummary()}) — перед DFU её нужно закрыть.",
       );
@@ -1913,7 +1961,9 @@ class _SettingsTabState extends State<SettingsTab> {
         "• ${hid.productName} (id=${hid.deviceId}) | VID:${hid.vidHex} PID:${hid.pidHex} | ${hid.packetSize}B [USB HID XFire]",
       );
       if (!hid.hasPermission) {
-        warnings.add("Для XFire HID (${hid.vidHex}:${hid.pidHex}) ещё не выдано USB-разрешение.");
+        warnings.add(
+          "Для XFire HID (${hid.vidHex}:${hid.pidHex}) ещё не выдано USB-разрешение.",
+        );
       }
     }
 
@@ -1924,27 +1974,38 @@ class _SettingsTabState extends State<SettingsTab> {
         "• ${dfu.productName} (id=${dfu.deviceId}) | VID:${dfu.vidHex} PID:${dfu.pidHex} [STM32 ROM DFU — OK]",
       );
       if (!dfu.hasPermission) {
-        warnings.add("Для STM32 DFU (${dfu.vidHex}:${dfu.pidHex}) ещё не выдано USB-разрешение.");
+        warnings.add(
+          "Для STM32 DFU (${dfu.vidHex}:${dfu.pidHex}) ещё не выдано USB-разрешение.",
+        );
       }
     }
 
     if (summary.isEmpty) {
-      warnings.add("На шине USB не найдены ни XFire HID (0x1209:0xAF11), ни STM32 DFU (0x0483:0xDF11).");
-      return (["• Устройства HID / DFU не найдены"], warnings);
+      warnings.add(
+        "На шине USB не найдены ни XFire HID (0x1209:0xAF11), ни STM32 DFU (0x0483:0xDF11).",
+      );
+      return {
+        'summary': ["• Устройства HID / DFU не найдены"],
+        'warnings': warnings,
+      };
     }
 
     if (dfuMap == null) {
-      warnings.add("STM32F411 в режиме DFU (VID 0x0483, PID 0xDF11) пока не обнаружен (плата в HID/штатном режиме).");
+      warnings.add(
+        "STM32F411 в режиме DFU (VID 0x0483, PID 0xDF11) пока не обнаружен (плата в HID/штатном режиме).",
+      );
     }
 
-    return (summary, warnings);
+    return {'summary': summary, 'warnings': warnings};
   }
 
   Future<void> _scanHidAndDfuManually() async {
     if (_isScanningDfuUsb) return;
     setState(() => _isScanningDfuUsb = true);
     try {
-      final (summary, warnings) = await _inspectHidAndDfuBus();
+      final inspected = await _inspectHidAndDfuBus();
+      final summary = inspected['summary'] ?? const <String>[];
+      final warnings = inspected['warnings'] ?? const <String>[];
       if (!mounted) return;
       setState(() {
         _dfuUsbSummary = summary;
@@ -1956,25 +2017,44 @@ class _SettingsTabState extends State<SettingsTab> {
         _dfuProgress,
       );
     } catch (e) {
-      _recordDfuLog("HID_CHECK", "Ошибка проверки HID/DFU: $e", _dfuProgress, isError: true);
+      _recordDfuLog(
+        "HID_CHECK",
+        "Ошибка проверки HID/DFU: $e",
+        _dfuProgress,
+        isError: true,
+      );
     } finally {
       if (mounted) setState(() => _isScanningDfuUsb = false);
     }
   }
 
   Future<void> _forceReleaseHid() async {
-    _recordDfuLog("HID_CHECK", "Остановка мониторинга и закрытие HID-сессии...", _dfuProgress);
+    _recordDfuLog(
+      "HID_CHECK",
+      "Остановка мониторинга и закрытие HID-сессии...",
+      _dfuProgress,
+    );
     try {
       if (SerialService.isConnected && SerialService.isHidOpen) {
-        await SerialService.sendCommand("stop").timeout(const Duration(milliseconds: 500));
+        await SerialService.sendCommand("stop")
+            .timeout(const Duration(milliseconds: 500));
       }
     } catch (_) {}
 
     try {
       await SerialService.disconnect().timeout(const Duration(seconds: 2));
-      _recordDfuLog("HID_CHECK", "HID-сессия освобождена (${_getHidStateSummary()})", _dfuProgress);
+      _recordDfuLog(
+        "HID_CHECK",
+        "HID-сессия освобождена (${_getHidStateSummary()})",
+        _dfuProgress,
+      );
     } catch (e) {
-      _recordDfuLog("HID_CHECK", "Таймаут/ошибка при освобождении HID: $e", _dfuProgress, isError: true);
+      _recordDfuLog(
+        "HID_CHECK",
+        "Таймаут/ошибка при освобождении HID: $e",
+        _dfuProgress,
+        isError: true,
+      );
     }
     await Future.delayed(const Duration(milliseconds: 250));
     await _scanHidAndDfuManually();
@@ -1999,29 +2079,47 @@ class _SettingsTabState extends State<SettingsTab> {
       });
     }
 
-    _recordDfuLog("INIT", "Запуск прошивки STM32F411 (assets/fc401.bin @ 0x08000000)", 0.01);
+    _recordDfuLog(
+      "INIT",
+      "Запуск прошивки STM32F411 (assets/fc401.bin @ 0x08000000)",
+      0.01,
+    );
 
     try {
-      _recordDfuLog("HID_CHECK", "Состояние до отключения HID: ${_getHidStateSummary()}", 0.02);
-      if (SerialService.isConnected || SerialService.isHidOpen || SerialService.activeDevice != null) {
+      _recordDfuLog(
+        "HID_CHECK",
+        "Состояние до отключения HID: ${_getHidStateSummary()}",
+        0.02,
+      );
+      if (SerialService.isConnected ||
+          SerialService.isHidOpen ||
+          SerialService.activeDevice != null) {
         const msg = "Остановка потока и закрытие HID-сессии перед DFU...";
         onProgress(msg, 0.02);
         _recordDfuLog("HID_CHECK", msg, 0.02);
         try {
           if (SerialService.isConnected && SerialService.isHidOpen) {
-            await SerialService.sendCommand("stop").timeout(const Duration(milliseconds: 500));
+            await SerialService.sendCommand("stop")
+                .timeout(const Duration(milliseconds: 500));
           }
         } catch (_) {}
         try {
-          await SerialService.disconnect().timeout(const Duration(seconds: 3));
+          await SerialService.disconnect()
+              .timeout(const Duration(seconds: 3));
         } catch (e) {
           _recordDfuLog("HID_CHECK", "Предупреждение при disconnect(): $e", 0.03);
         }
         await Future.delayed(const Duration(milliseconds: 350));
       }
-      _recordDfuLog("HID_CHECK", "Состояние после отключения HID: ${_getHidStateSummary()}", 0.04);
+      _recordDfuLog(
+        "HID_CHECK",
+        "Состояние после отключения HID: ${_getHidStateSummary()}",
+        0.04,
+      );
 
-      final (summary, warnings) = await _inspectHidAndDfuBus();
+      final inspected = await _inspectHidAndDfuBus();
+      final summary = inspected['summary'] ?? const <String>[];
+      final warnings = inspected['warnings'] ?? const <String>[];
       if (mounted) {
         setState(() {
           _dfuUsbSummary = summary;
@@ -2030,7 +2128,11 @@ class _SettingsTabState extends State<SettingsTab> {
       }
       _recordDfuLog("USB_DISCOVERY", summary.join(" | "), 0.06);
       if (warnings.isNotEmpty) {
-        _recordDfuLog("HID_CHECK", "Предупреждения: ${warnings.join(' ; ')}", 0.07);
+        _recordDfuLog(
+          "HID_CHECK",
+          "Предупреждения: ${warnings.join(' ; ')}",
+          0.07,
+        );
       }
 
       await Future.delayed(const Duration(milliseconds: 250));
@@ -2220,9 +2322,19 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
-  void _runCalOrTest(String cmd, String title, String message, {bool isWarning = false}) {
+  void _runCalOrTest(
+    String cmd,
+    String title,
+    String message, {
+    bool isWarning = false,
+  }) {
     if (!SerialService.isConnected || !SerialService.isHidOpen) {
-      showAppDialog(context, "Ошибка", "HID-устройство не подключено!", isError: true);
+      showAppDialog(
+        context,
+        "Ошибка",
+        "HID-устройство не подключено!",
+        isError: true,
+      );
     } else {
       unawaited(SerialService.sendCommand(cmd));
       showAppDialog(context, title, message, isError: isWarning);
@@ -2246,10 +2358,17 @@ class _SettingsTabState extends State<SettingsTab> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label, style: const TextStyle(fontSize: 16, color: Colors.white70)),
+              Text(
+                label,
+                style: const TextStyle(fontSize: 16, color: Colors.white70),
+              ),
               Text(
                 "${value.toStringAsFixed(2)} $unit",
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                ),
               ),
             ],
           ),
@@ -2381,7 +2500,8 @@ class _SettingsTabState extends State<SettingsTab> {
               divisions: 249,
               unit: "",
               onChanged: (v) => setState(() => _fltEscLimit = v),
-              onChangeEnd: (v) => _sendIfConnected("flt_esc_limit ${v.toStringAsFixed(1)}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("flt_esc_limit ${v.toStringAsFixed(1)}"),
             ),
             XFireActionCard(
               title: "Полная калибровка IMU (гиро + акс)",
@@ -2485,7 +2605,8 @@ class _SettingsTabState extends State<SettingsTab> {
               divisions: 4000,
               unit: "",
               onChanged: (v) => setState(() => _magBiasX = v),
-              onChangeEnd: (v) => _sendIfConnected("mag_bias_x ${v.toStringAsFixed(1)}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("mag_bias_x ${v.toStringAsFixed(1)}"),
             ),
             XFireSliderCard(
               title: "Смещение магнитометра по Y",
@@ -2496,7 +2617,8 @@ class _SettingsTabState extends State<SettingsTab> {
               divisions: 4000,
               unit: "",
               onChanged: (v) => setState(() => _magBiasY = v),
-              onChangeEnd: (v) => _sendIfConnected("mag_bias_y ${v.toStringAsFixed(1)}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("mag_bias_y ${v.toStringAsFixed(1)}"),
             ),
             XFireSliderCard(
               title: "Смещение магнитометра по Z",
@@ -2507,7 +2629,8 @@ class _SettingsTabState extends State<SettingsTab> {
               divisions: 4000,
               unit: "",
               onChanged: (v) => setState(() => _magBiasZ = v),
-              onChangeEnd: (v) => _sendIfConnected("mag_bias_z ${v.toStringAsFixed(1)}"),
+              onChangeEnd: (v) =>
+                  _sendIfConnected("mag_bias_z ${v.toStringAsFixed(1)}"),
             ),
             XFireActionCard(
               title: "Калибровка магнитометра (8 сек)",
@@ -3496,13 +3619,15 @@ class _SettingsTabState extends State<SettingsTab> {
                 return Column(
                   children: [
                     Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 13, vertical: 4),
+                      margin: const EdgeInsets.symmetric(
+                          horizontal: 13, vertical: 4),
                       padding: const EdgeInsets.all(8),
                       height: 260,
                       decoration: BoxDecoration(
                         color: Colors.black,
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.white.withOpacity(0.06)),
+                        border:
+                            Border.all(color: Colors.white.withOpacity(0.06)),
                       ),
                       child: Column(
                         children: [
@@ -3536,7 +3661,8 @@ class _SettingsTabState extends State<SettingsTab> {
                                         maxVal: 90,
                                         isLeftSide: true,
                                       ),
-                                      size: const Size(double.infinity, double.infinity),
+                                      size: const Size(
+                                          double.infinity, double.infinity),
                                     ),
                                   ),
                                 ),
@@ -3553,7 +3679,11 @@ class _SettingsTabState extends State<SettingsTab> {
                                             pitch: SerialService.gyroPitch,
                                           ),
                                         ),
-                                        const Icon(Icons.add, color: Colors.white, size: 24),
+                                        const Icon(
+                                          Icons.add,
+                                          color: Colors.white,
+                                          size: 24,
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -3569,7 +3699,8 @@ class _SettingsTabState extends State<SettingsTab> {
                                         maxVal: 90,
                                         isLeftSide: false,
                                       ),
-                                      size: const Size(double.infinity, double.infinity),
+                                      size: const Size(
+                                          double.infinity, double.infinity),
                                     ),
                                   ),
                                 ),
@@ -3596,7 +3727,8 @@ class _SettingsTabState extends State<SettingsTab> {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 13.0, vertical: 4.0),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 13.0, vertical: 4.0),
                       child: Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -3687,7 +3819,8 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         XFireExpansionCard(
           title: "Прошивка DFU и память Flash",
-          subtitle: "Сохранение в ОЗУ->Flash (save),\nсводка (info) и прошивка STM32F411 по DFU",
+          subtitle:
+              "Сохранение в ОЗУ->Flash (save),\nсводка (info) и прошивка STM32F411 по DFU",
           icon: Icons.memory,
           children: [
             XFireActionCard(
@@ -4104,11 +4237,13 @@ class _RadioTabState extends State<RadioTab> {
 
     final radiusBot = _dipoleTubeDiameterMm / 2.0;
     final kFactorDipoleBot =
-        (0.97 - (2.5 / (2.0 * math.log(lambdaMm / radiusBot)))) / dielectricLoading;
+        (0.97 - (2.5 / (2.0 * math.log(lambdaMm / radiusBot)))) /
+            dielectricLoading;
 
     final radiusTop = math.sqrt(_dipoleTopWireSqMm / math.pi);
     final kFactorDipoleTop =
-        (0.97 - (2.0 / (2.0 * math.log(lambdaMm / radiusTop)))) / dielectricLoading;
+        (0.97 - (2.0 / (2.0 * math.log(lambdaMm / radiusTop)))) /
+            dielectricLoading;
 
     final dipoleArmTopMm = quarterLambda * kFactorDipoleTop - 0.006;
     final dipoleArmBotMm = quarterLambda * kFactorDipoleBot - 0.006;
@@ -4117,7 +4252,8 @@ class _RadioTabState extends State<RadioTab> {
             (1.8 /
                 (2.0 *
                     math.log(
-                      lambdaMm / (2.0 * math.sqrt(_kharchenkoWireSqMm / math.pi)),
+                      lambdaMm /
+                          (2.0 * math.sqrt(_kharchenkoWireSqMm / math.pi)),
                     ))));
 
     return {
@@ -4363,7 +4499,8 @@ class _RadioTabState extends State<RadioTab> {
               onChangeEnd: (v) => _sendIfConnected("rtx_pri_power ${v.round()}"),
             ),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 13.0, vertical: 6.0),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 13.0, vertical: 6.0),
               child: RtxLinkCalculatorCard(
                 title: "Оценка основного канала",
                 themeColor: Colors.blueAccent,
@@ -4372,7 +4509,8 @@ class _RadioTabState extends State<RadioTab> {
                 distKm: priResults['distanceKm'],
                 bitRate: priResults['bitRate'],
                 sensitivityProgress:
-                    ((priResults['sensitivity'] - (-140.0)) / 40.0).clamp(0.0, 1.0),
+                    ((priResults['sensitivity'] - (-140.0)) / 40.0)
+                        .clamp(0.0, 1.0),
                 bitRateProgress: (priResults['bitRate'] / 30000.0).clamp(0.0, 1.0),
               ),
             ),
@@ -4453,7 +4591,8 @@ class _RadioTabState extends State<RadioTab> {
               onChangeEnd: (v) => _sendIfConnected("rtx_bak_power ${v.round()}"),
             ),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 13.0, vertical: 6.0),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 13.0, vertical: 6.0),
               child: RtxLinkCalculatorCard(
                 title: "Оценка резервного канала",
                 themeColor: Colors.greenAccent,
@@ -4462,7 +4601,8 @@ class _RadioTabState extends State<RadioTab> {
                 distKm: bakResults['distanceKm'],
                 bitRate: bakResults['bitRate'],
                 sensitivityProgress:
-                    ((bakResults['sensitivity'] - (-140.0)) / 40.0).clamp(0.0, 1.0),
+                    ((bakResults['sensitivity'] - (-140.0)) / 40.0)
+                        .clamp(0.0, 1.0),
                 bitRateProgress: (bakResults['bitRate'] / 30000.0).clamp(0.0, 1.0),
               ),
             ),
@@ -4648,8 +4788,9 @@ class _TerminalTabState extends State<TerminalTab> {
                   return InkWell(
                     onTap: () {
                       _controller.text = item;
-                      _controller.selection =
-                          TextSelection.fromPosition(TextPosition(offset: item.length));
+                      _controller.selection = TextSelection.fromPosition(
+                        TextPosition(offset: item.length),
+                      );
                       setState(() => _suggestions = []);
                     },
                     child: Padding(
@@ -4696,7 +4837,11 @@ class _TerminalTabState extends State<TerminalTab> {
                   width: 48,
                   child: IconButton.filled(
                     onPressed: () => unawaited(SerialService.sendCommand("info")),
-                    icon: const Icon(Icons.info_outline, size: 22, color: Colors.white),
+                    icon: const Icon(
+                      Icons.info_outline,
+                      size: 22,
+                      color: Colors.white,
+                    ),
                     tooltip: "Read Config Info",
                     style: IconButton.styleFrom(
                       backgroundColor: Colors.blueAccent,
@@ -4731,7 +4876,11 @@ class _TerminalTabState extends State<TerminalTab> {
                 ),
                 const SizedBox(width: 6),
                 IconButton.filled(
-                  icon: const Icon(Icons.send_rounded, size: 22, color: Colors.white),
+                  icon: const Icon(
+                    Icons.send_rounded,
+                    size: 22,
+                    color: Colors.white,
+                  ),
                   onPressed: () => _submitCommand(_controller.text),
                   style: IconButton.styleFrom(
                     backgroundColor: Colors.blueAccent,
