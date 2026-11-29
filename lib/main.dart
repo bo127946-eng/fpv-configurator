@@ -3,10 +3,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:usb_serial/usb_serial.dart';
 
 import 'xlib.dart';
-
 
 void main() => runApp(const MyApp());
 
@@ -242,7 +240,6 @@ class MainContainer extends StatefulWidget {
 class _MainContainerState extends State<MainContainer> {
   int _currentIndex = 0;
   StreamSubscription<String>? _logSub;
-  StreamSubscription<UsbEvent>? _usbEventSub;
 
   final List<Widget> _tabs = const [
     InfoConnectionTab(),
@@ -268,86 +265,15 @@ class _MainContainerState extends State<MainContainer> {
     _logSub = SerialService.logController.stream.listen((_) {
       if (mounted) setState(() {});
     });
-
-    _usbEventSub = UsbSerial.usbEventStream?.listen((UsbEvent event) async {
-      if (event.event == UsbEvent.ACTION_USB_DETACHED &&
-          SerialService.isConnected) {
-        final detachedId = event.device?.deviceId;
-        final activeId = SerialService.activeDevice?.deviceId;
-        if (detachedId == null || activeId == null || detachedId == activeId) {
-          await SerialService.disconnect();
-          if (mounted) setState(() {});
-        }
-      }
-    });
   }
 
   @override
   void dispose() {
     _logSub?.cancel();
-    _usbEventSub?.cancel();
     super.dispose();
   }
 
-  Future<UsbDevice?> _pickUsbDevice(List<UsbDevice> devices) async {
-    if (devices.length == 1) return devices.first;
-    return showDialog<UsbDevice>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1C1C1E),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text(
-          "Выберите USB устройство",
-          style: TextStyle(
-            color: Colors.amberAccent,
-            fontSize: 19,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: ListView.separated(
-            shrinkWrap: true,
-            itemCount: devices.length,
-            separatorBuilder: (_, __) => const Divider(color: Colors.white12),
-            itemBuilder: (_, index) {
-              final d = devices[index];
-              final label =
-                  (d.productName != null && d.productName!.trim().isNotEmpty)
-                      ? "${d.productName} (${d.deviceName})"
-                      : d.deviceName;
-              return ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.usb, color: Colors.blueAccent),
-                title: Text(
-                  label,
-                  style: const TextStyle(color: Colors.white, fontSize: 15),
-                ),
-                subtitle: Text(
-                  "VID: ${d.vid ?? '-'}  PID: ${d.pid ?? '-'}",
-                  style: const TextStyle(
-                    color: Colors.white54,
-                    fontSize: 13,
-                    fontFamily: 'monospace',
-                  ),
-                ),
-                onTap: () => Navigator.pop(ctx, d),
-              );
-            },
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child:
-                const Text("Отмена", style: TextStyle(color: Colors.white70)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _toggleUsbConnectionFromDropdown() async {
+  Future<void> _toggleCdcConnectionFromDropdown() async {
     if (SerialService.isBusy) return;
 
     if (SerialService.isConnected) {
@@ -357,49 +283,22 @@ class _MainContainerState extends State<MainContainer> {
     }
 
     try {
-      List<UsbDevice> devices = await UsbSerial.listDevices();
-      if (devices.isEmpty) {
-        await Future.delayed(const Duration(milliseconds: 200));
-        devices = await UsbSerial.listDevices();
-      }
-      if (devices.isEmpty) {
-        SerialService.appendLog(">> ERROR: No USB devices found\n");
-        if (mounted) {
-          showAppDialog(
-            context,
-            "Ошибка соединения",
-            "USB устройства не найдены!\nПодключите плату по USB OTG.",
-            isError: true,
-          );
-        }
-        return;
-      }
-
-      if (!mounted) return;
-      final UsbDevice? chosen = await _pickUsbDevice(devices);
-      if (chosen == null || !mounted) return;
-
-      final bool connected = await SerialService.connectDevice(
-        chosen,
-        baudRate: 115200,
-        autoDisconnectIfSame: false,
-      );
-
+      final bool connected = await SerialService.connectCdc(dtr: true);
       if (!connected && mounted) {
         showAppDialog(
           context,
           "Ошибка соединения",
-          "Сбой подключения к serial device:\n${SerialService.lastResponse}",
+          "Сбой подключения к USB CDC:\n${SerialService.lastResponse}",
           isError: true,
         );
       }
     } catch (e) {
-      SerialService.appendLog(">> ERROR: USB Exception: $e\n");
+      SerialService.appendLog(">> ERROR: CDC Exception: $e\n");
       if (mounted) {
         showAppDialog(
           context,
           "Ошибка соединения",
-          "Сбой подключения USB Serial:\n$e",
+          "Сбой подключения USB CDC:\n$e",
           isError: true,
         );
       }
@@ -430,8 +329,8 @@ class _MainContainerState extends State<MainContainer> {
                 dropdownColor: const Color(0xFF1C1C1E),
                 borderRadius: BorderRadius.circular(16),
                 isExpanded: true,
-                icon:
-                    const Icon(Icons.arrow_drop_down, color: Colors.amberAccent),
+                icon: const Icon(Icons.arrow_drop_down,
+                    color: Colors.amberAccent),
                 items: [
                   ...List.generate(_tabs.length, (index) {
                     return DropdownMenuItem<int>(
@@ -457,8 +356,8 @@ class _MainContainerState extends State<MainContainer> {
                         Expanded(
                           child: Text(
                             SerialService.isBusy
-                                ? "Подключение\nUSB Serial..."
-                                : "Соединение\nUSB Serial",
+                                ? "Подключение\nUSB CDC..."
+                                : "Соединение\nUSB CDC",
                             style: const TextStyle(
                               color: Colors.amberAccent,
                               fontSize: 16,
@@ -485,7 +384,7 @@ class _MainContainerState extends State<MainContainer> {
                   if (val < _tabs.length) {
                     setState(() => _currentIndex = val);
                   } else {
-                    unawaited(_toggleUsbConnectionFromDropdown());
+                    unawaited(_toggleCdcConnectionFromDropdown());
                   }
                 },
               ),
@@ -550,7 +449,11 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
       if (!mounted) return;
       setState(() {
         _sections = [
-          DocSection(title: 'Ошибка загрузки doc.txt', content: 'Ошибка:\n$e')
+          DocSection(
+            title: 'Ошибка загрузки doc.txt',
+            content:
+                'Проверьте наличие assets/doc.txt и регистрацию в pubspec.yaml.\nОшибка:\n$e',
+          )
         ];
         _isLoading = false;
       });
@@ -742,7 +645,7 @@ class _InfoConnectionTabState extends State<InfoConnectionTab> {
 }
 
 // ==========================================
-// ВКЛАДКА: ПРОФИЛИ (КАЛЬКУЛЯТОР СЕТАПА И ПОЛЕТА)
+// ВКЛАДКА 4: ПРОФИЛИ (КАЛЬКУЛЯТОР СЕТАПА И ПОЛЕТА)
 // ==========================================
 class ProfilesTab extends StatefulWidget {
   const ProfilesTab({super.key});
@@ -1159,8 +1062,8 @@ class _ProfilesTabState extends State<ProfilesTab> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                _calcResultRow(
-                    "Тяговооруженность (TWR):", "${optimal['twr']} : 1", Colors.white),
+                _calcResultRow("Тяговооруженность (TWR):",
+                    "${optimal['twr']} : 1", Colors.white),
                 _calcResultRow(
                   "Газ висения\n(Hover Throttle):",
                   "${optimal['hover_throttle']} %",
@@ -1423,7 +1326,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
     }
     if (lower.contains("getstatus")) {
       return "Причина: сбой DFU_GETSTATUS при обращении к контроллеру.\n"
-          "Проверьте, что плата в ROM DFU (BOOT0=1 при подаче питания), USB Serial закрыт и OTG-кабель надёжен.";
+          "Проверьте, что плата в ROM DFU (BOOT0=1 при подаче питания), CDC закрыт и OTG-кабель надёжен.";
     }
     if (lower.contains("dnload")) {
       return "Причина: ошибка передачи блока прошивки (DFU_DNLOAD) или записи страницы Flash.";
@@ -1431,12 +1334,12 @@ class DfuDiagnosticsPanel extends StatelessWidget {
     if (lower.contains("detach") ||
         lower.contains("claim") ||
         lower.contains("interface")) {
-      return "Причина: не удалось захватить USB DFU интерфейс Android (проверьте разрешение USB Host и освобождение Serial-порта).";
+      return "Причина: не удалось захватить USB DFU интерфейс Android (проверьте разрешение USB Host и освобождение CDC-порта).";
     }
     if (lower.contains("not found") || lower.contains("не найден")) {
       return "Причина: STM32 в режиме DFU (VID 0x0483, PID 0xDF11) не обнаружен на шине USB.";
     }
-    return "Проверьте подключение OTG, режим BOOT0, освобождение Serial-порта и полный лог ниже.";
+    return "Проверьте подключение OTG, режим BOOT0, освобождение CDC-порта и полный лог ниже.";
   }
 
   @override
@@ -1662,7 +1565,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                     ),
                   ),
                   child: const Text(
-                    "Сброс Serial",
+                    "Сброс CDC",
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -1712,7 +1615,7 @@ class DfuDiagnosticsPanel extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      "Обнаруженные USB устройства на шине:",
+                      "Обнаруженные DFU / CDC устройства:",
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
@@ -1890,18 +1793,14 @@ class _SettingsTabState extends State<SettingsTab> {
   @override
   void initState() {
     super.initState();
-    if (!_isDfuRunning &&
-        SerialService.isConnected &&
-        SerialService.usbPort != null) {
+    if (!_isDfuRunning && SerialService.isConnected) {
       unawaited(SerialService.sendCommand("mon"));
     }
   }
 
   @override
   void dispose() {
-    if (!_isDfuRunning &&
-        SerialService.isConnected &&
-        SerialService.usbPort != null) {
+    if (!_isDfuRunning && SerialService.isConnected) {
       unawaited(SerialService.sendCommand("stop"));
     }
     super.dispose();
@@ -1910,15 +1809,15 @@ class _SettingsTabState extends State<SettingsTab> {
   String _getSerialStateSummary() {
     final active = SerialService.activeDevice;
     final activeInfo = active != null
-        ? "${active.productName ?? active.deviceName} (id=${active.deviceId}, vid=${active.vid}, pid=${active.pid})"
+        ? "${active['productName'] ?? active['deviceName'] ?? 'CDC'} (id=${active['deviceId']}, vid=${active['vendorId']}, pid=${active['productId']})"
         : "нет";
-    final portRef = SerialService.usbPort != null ? "присутствует" : "null";
-    return "connected=${SerialService.isConnected}, busy=${SerialService.isBusy}, port=$portRef, dev=$activeInfo";
+    return "connected=${SerialService.isConnected}, busy=${SerialService.isBusy}, dev=$activeInfo";
   }
 
   String _inferDfuStage(String msg) {
     final lower = msg.toLowerCase();
     if (lower.contains("serial") ||
+        lower.contains("cdc") ||
         lower.contains("закрытие") ||
         lower.contains("порт")) {
       return "PORT_CHECK";
@@ -1977,64 +1876,64 @@ class _SettingsTabState extends State<SettingsTab> {
     });
   }
 
-  Future<(List<String>, List<String>)> _inspectBusAndConflicts(
-      List<UsbDevice> devices) async {
+  Future<(List<String>, List<String>)> _inspectBusAndConflicts() async {
     final warnings = <String>[];
+    final summary = <String>[];
 
-    if (SerialService.isConnected ||
-        SerialService.usbPort != null ||
-        SerialService.activeDevice != null) {
+    if (SerialService.isConnected || SerialService.activeDevice != null) {
       warnings.add(
-        "SerialService всё ещё активен или удерживает порт (${_getSerialStateSummary()}).",
+        "CDC всё ещё активен (${_getSerialStateSummary()}).",
       );
     }
     if (SerialService.isBusy) {
-      warnings.add("SerialService занят (isBusy=true) — нажмите «Сброс Serial».");
+      warnings.add("SerialService занят (isBusy=true) — нажмите «Сброс CDC».");
     }
 
-    if (devices.isEmpty) {
-      warnings.add("На USB-шине нет ни одного устройства.");
-      return (["• USB устройства не найдены"], warnings);
+    Map<String, dynamic>? cdcDev;
+    try {
+      cdcDev = await SerialService.findCdcDevice();
+    } catch (_) {}
+
+    if (cdcDev != null) {
+      final vid = (cdcDev['vendorId'] as num?)?.toInt();
+      final pid = (cdcDev['productId'] as num?)?.toInt();
+      final vidHex =
+          vid != null ? "0x${vid.toRadixString(16).padLeft(4, '0').toUpperCase()}" : "----";
+      final pidHex =
+          pid != null ? "0x${pid.toRadixString(16).padLeft(4, '0').toUpperCase()}" : "----";
+      final name = (cdcDev['productName'] as String?) ??
+          (cdcDev['deviceName'] as String?) ??
+          "STM32 CDC";
+      summary.add(
+          "• $name (id=${cdcDev['deviceId']}) | VID:$vidHex PID:$pidHex [CDC/Serial — НЕ DFU]");
+      warnings.add("Найдено устройство CDC ($name) — переведите в DFU или закройте CDC.");
     }
 
-    if (devices.length > 1) {
-      warnings.add(
-        "На шине подключено сразу ${devices.length} USB-устройств — оставьте только плату STM32 в режиме DFU.",
-      );
-    }
+    Map<String, dynamic>? dfuDev;
+    try {
+      dfuDev = await DfuService.findDfuDevice();
+    } catch (_) {}
 
-    final dfuCount =
-        devices.where((d) => d.vid == 0x0483 && d.pid == 0xDF11).length;
-    if (dfuCount == 0) {
+    if (dfuDev != null) {
+      final vid = (dfuDev['vendorId'] as num?)?.toInt();
+      final pid = (dfuDev['productId'] as num?)?.toInt();
+      final vidHex =
+          vid != null ? "0x${vid.toRadixString(16).padLeft(4, '0').toUpperCase()}" : "----";
+      final pidHex =
+          pid != null ? "0x${pid.toRadixString(16).padLeft(4, '0').toUpperCase()}" : "----";
+      final name = (dfuDev['productName'] as String?) ??
+          (dfuDev['deviceName'] as String?) ??
+          "STM32 DFU";
+      summary.add(
+          "• $name (id=${dfuDev['deviceId']}) | VID:$vidHex PID:$pidHex [STM32 ROM DFU — OK]");
+    } else {
       warnings.add(
           "Устройство STM32 ROM DFU (VID 0x0483, PID 0xDF11) не найдено.");
-    } else if (dfuCount > 1) {
-      warnings.add(
-          "Найдено сразу $dfuCount устройств с PID 0xDF11 — оставьте только одно.");
     }
 
-    final summary = devices.map((d) {
-      final vidHex = d.vid != null
-          ? "0x${d.vid!.toRadixString(16).padLeft(4, '0').toUpperCase()}"
-          : "----";
-      final pidHex = d.pid != null
-          ? "0x${d.pid!.toRadixString(16).padLeft(4, '0').toUpperCase()}"
-          : "----";
-      final isStmDfu = d.vid == 0x0483 && d.pid == 0xDF11;
-      final isStmCdc = d.vid == 0x0483 && d.pid == 0x5740;
-      if (!isStmDfu) {
-        warnings.add(
-          "Устройство не в DFU: ${d.productName ?? d.deviceName} (VID:$vidHex PID:$pidHex, id=${d.deviceId}).",
-        );
-      }
-      final modeTag = isStmDfu
-          ? "[STM32 ROM DFU — OK]"
-          : (isStmCdc ? "[STM32 CDC/Serial — НЕ DFU]" : "[Другое USB-устройство]");
-      final name = (d.productName != null && d.productName!.trim().isNotEmpty)
-          ? d.productName!.trim()
-          : d.deviceName;
-      return "• $name (id=${d.deviceId}) | VID:$vidHex PID:$pidHex $modeTag";
-    }).toList();
+    if (summary.isEmpty) {
+      summary.add("• DFU и CDC устройства не найдены");
+    }
 
     return (summary, warnings);
   }
@@ -2043,8 +1942,7 @@ class _SettingsTabState extends State<SettingsTab> {
     if (_isScanningDfuUsb) return;
     setState(() => _isScanningDfuUsb = true);
     try {
-      final devices = await UsbSerial.listDevices();
-      final (summary, warnings) = await _inspectBusAndConflicts(devices);
+      final (summary, warnings) = await _inspectBusAndConflicts();
       if (!mounted) return;
       setState(() {
         _dfuUsbSummary = summary;
@@ -2052,12 +1950,12 @@ class _SettingsTabState extends State<SettingsTab> {
       });
       _recordDfuLog(
         "PORT_CHECK",
-        "Устройств: ${devices.length}, предупреждений: ${warnings.length}. ${warnings.isEmpty ? 'Конфликтов нет' : warnings.join(' ; ')}",
+        "Найдено записей: ${summary.length}, предупреждений: ${warnings.length}. ${warnings.isEmpty ? 'Конфликтов нет' : warnings.join(' ; ')}",
         _dfuProgress,
       );
     } catch (e) {
       _recordDfuLog(
-          "PORT_CHECK", "Ошибка проверки портов/USB: $e", _dfuProgress,
+          "PORT_CHECK", "Ошибка проверки портов/DFU: $e", _dfuProgress,
           isError: true);
     } finally {
       if (mounted) setState(() => _isScanningDfuUsb = false);
@@ -2066,9 +1964,9 @@ class _SettingsTabState extends State<SettingsTab> {
 
   Future<void> _forceReleaseSerial() async {
     _recordDfuLog("PORT_CHECK",
-        "Остановка мониторинга и освобождение SerialService...", _dfuProgress);
+        "Остановка мониторинга и освобождение CDC...", _dfuProgress);
     try {
-      if (SerialService.isConnected && SerialService.usbPort != null) {
+      if (SerialService.isConnected) {
         await SerialService.sendCommand("stop")
             .timeout(const Duration(milliseconds: 500));
       }
@@ -2077,10 +1975,10 @@ class _SettingsTabState extends State<SettingsTab> {
     try {
       await SerialService.disconnect().timeout(const Duration(seconds: 2));
       _recordDfuLog("PORT_CHECK",
-          "SerialService освобождён (${_getSerialStateSummary()})", _dfuProgress);
+          "CDC освобождён (${_getSerialStateSummary()})", _dfuProgress);
     } catch (e) {
       _recordDfuLog("PORT_CHECK",
-          "Таймаут/ошибка при освобождении SerialService: $e", _dfuProgress,
+          "Таймаут/ошибка при освобождении CDC: $e", _dfuProgress,
           isError: true);
     }
     await Future.delayed(const Duration(milliseconds: 250));
@@ -2112,14 +2010,12 @@ class _SettingsTabState extends State<SettingsTab> {
     try {
       _recordDfuLog("PORT_CHECK",
           "Состояние до отключения: ${_getSerialStateSummary()}", 0.02);
-      if (SerialService.isConnected ||
-          SerialService.usbPort != null ||
-          SerialService.activeDevice != null) {
-        const msg = "Остановка потока и закрытие USB Serial перед DFU...";
+      if (SerialService.isConnected || SerialService.activeDevice != null) {
+        const msg = "Остановка потока и закрытие CDC перед DFU...";
         onProgress(msg, 0.02);
         _recordDfuLog("PORT_CHECK", msg, 0.02);
         try {
-          if (SerialService.isConnected && SerialService.usbPort != null) {
+          if (SerialService.isConnected) {
             await SerialService.sendCommand("stop")
                 .timeout(const Duration(milliseconds: 500));
           }
@@ -2135,8 +2031,7 @@ class _SettingsTabState extends State<SettingsTab> {
       _recordDfuLog("PORT_CHECK",
           "Состояние после отключения: ${_getSerialStateSummary()}", 0.04);
 
-      final devices = await UsbSerial.listDevices();
-      final (summary, warnings) = await _inspectBusAndConflicts(devices);
+      final (summary, warnings) = await _inspectBusAndConflicts();
       if (mounted) {
         setState(() {
           _dfuUsbSummary = summary;
@@ -2187,7 +2082,7 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   void _sendIfConnected(String cmd) {
-    if (SerialService.isConnected && SerialService.usbPort != null) {
+    if (SerialService.isConnected) {
       unawaited(SerialService.sendCommand(cmd));
     }
   }
@@ -2338,7 +2233,7 @@ class _SettingsTabState extends State<SettingsTab> {
 
   void _runCalOrTest(String cmd, String title, String message,
       {bool isWarning = false}) {
-    if (!SerialService.isConnected || SerialService.usbPort == null) {
+    if (!SerialService.isConnected) {
       showAppDialog(context, "Ошибка", "Устройство не подключено!",
           isError: true);
     } else {
@@ -3387,7 +3282,8 @@ class _SettingsTabState extends State<SettingsTab> {
                   _sendIfConnected("flt_amb ${v.toStringAsFixed(4)}"),
             ),
             XFireSliderCard(
-              title: "Нижняя граница beta Маджвика\n(0.0005..flt_amb, по умолч. 0.003)",
+              title:
+                  "Нижняя граница beta Маджвика\n(0.0005..flt_amb, по умолч. 0.003)",
               commandName: "flt_amb_min",
               value: safeFltAmbMinVal,
               min: 0.0005,
@@ -3560,7 +3456,8 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         XFireExpansionCard(
           title: "Тесты моторов, PID и автокалибровка",
-          subtitle: "test_mot (макс. 250), test_pid (макс. 120)\nи auto_cal / auto_stop",
+          subtitle:
+              "test_mot (макс. 250), test_pid (макс. 120)\nи auto_cal / auto_stop",
           icon: Icons.rule,
           children: [
             XFireActionCard(
@@ -3842,8 +3739,7 @@ class _SettingsTabState extends State<SettingsTab> {
             XFireFlashCard(
               title: "Прошить STM32F401 по DFU\n(v3.22)",
               targetName: "Полетный контроллер STM32F401 (DFU)",
-              onFlash: (onProgress) =>
-                  _runDfuWithFullDiagnostics(onProgress),
+              onFlash: (onProgress) => _runDfuWithFullDiagnostics(onProgress),
             ),
             DfuDiagnosticsPanel(
               status: _dfuStatus,
@@ -3907,7 +3803,7 @@ class _RemoteControlTabState extends State<RemoteControlTab> {
   int _vtxBtnMode = 0;
 
   void _sendIfConnected(String cmd) {
-    if (SerialService.isConnected && SerialService.usbPort != null) {
+    if (SerialService.isConnected) {
       unawaited(SerialService.sendCommand(cmd));
     }
   }
@@ -4173,7 +4069,7 @@ class _RadioTabState extends State<RadioTab> {
   };
 
   void _sendIfConnected(String cmd) {
-    if (SerialService.isConnected && SerialService.usbPort != null) {
+    if (SerialService.isConnected) {
       unawaited(SerialService.sendCommand(cmd));
     }
   }
@@ -4664,7 +4560,7 @@ class _RadioTabState extends State<RadioTab> {
 }
 
 // ==========================================
-// ВКЛАДКА 4: ТЕРМИНАЛ CLI
+// ВКЛАДКА 5: ТЕРМИНАЛ CLI
 // ==========================================
 class TerminalTab extends StatefulWidget {
   const TerminalTab({super.key});
