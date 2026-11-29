@@ -1,4 +1,4 @@
-package com.example.xfire_configurator // замените на ваш реальный package name при необходимости
+package com.example.xfire_configurator
 
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -9,10 +9,13 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        val cdc = CdcManager(applicationContext)
-        val dfu = DfuManager(applicationContext)
-        cdc.attach(flutterEngine.dartExecutor.binaryMessenger)
-        dfu.attach(flutterEngine.dartExecutor.binaryMessenger)
+        val cdc = CdcManager(this)
+        val dfu = DfuManager(
+            activity = this,
+            onBeforeDfuStart = { cdc.closeNow() }
+        )
+        cdc.attach(flutterEngine)
+        dfu.attach(flutterEngine)
         cdcManager = cdc
         dfuManager = dfu
     }
