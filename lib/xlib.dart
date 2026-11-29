@@ -1,24 +1,75 @@
-// xlib.dart
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:usb_serial/usb_serial.dart';
 
 // ==========================================
-// СЕРВИС СВЯЗИ И УТИЛИТЫ (СТРОГО 1 ПОРТ)
+// МОДЕЛЬ USB HID УСТРОЙСТВА (XFire 0x1209:0xAF11)
+// ==========================================
+class HidDeviceInfo {
+  final int deviceId;
+  final String deviceName;
+  final String productName;
+  final int vid;
+  final int pid;
+  final bool hasPermission;
+  final bool hasInEndpoint;
+  final bool hasOutEndpoint;
+  final int packetSize;
+
+  const HidDeviceInfo({
+    required this.deviceId,
+    required this.deviceName,
+    required this.productName,
+    required this.vid,
+    required this.pid,
+    required this.hasPermission,
+    required this.hasInEndpoint,
+    required this.hasOutEndpoint,
+    required this.packetSize,
+  });
+
+  factory HidDeviceInfo.fromMap(Map<dynamic, dynamic> map) {
+    return HidDeviceInfo(
+      deviceId: (map['deviceId'] as num?)?.toInt() ?? 0,
+      deviceName: (map['deviceName'] as String?) ?? 'USB HID',
+      productName: (map['productName'] as String?) ?? 'XFire',
+      vid: (map['vendorId'] as num?)?.toInt() ?? 0,
+      pid: (map['productId'] as num?)?.toInt() ?? 0,
+      hasPermission: map['hasPermission'] == true,
+      hasInEndpoint: map['hasInEndpoint'] != false,
+      hasOutEndpoint: map['hasOutEndpoint'] != false,
+      packetSize: (map['packetSize'] as num?)?.toInt() ?? 64,
+    );
+  }
+
+  String get vidHex =>
+      "0x${vid.toRadixString(16).padLeft(4, '0').toUpperCase()}";
+  String get pidHex =>
+      "0x${pid.toRadixString(16).padLeft(4, '0').toUpperCase()}";
+
+  bool get isXfireHid => vid == 0x1209 && pid == 0xAF11;
+  bool get isStm32Dfu => vid == 0x0483 && pid == 0xDF11;
+}
+
+// ==========================================
+// СЕРВИС СВЯЗИ ПО USB HID (СТРОГО 1 СЕССИЯ, 64B)
 // ==========================================
 class SerialService {
+  static const int hidPacketSize = 64;
+  static const int xfireVid = 0x1209;
+  static const int xfirePid = 0xAF11;
+
   static bool isConnected = false;
   static bool isBusy = false;
-  static UsbDevice? activeDevice;
-  static UsbPort? usbPort;
-  static StreamSubscription<Uint8List>? usbSubscription;
+  static HidDeviceInfo? activeDevice;
+  static bool isHidOpen = false;
 
   static Future<void> _queue = Future.value();
+  static bool _pollActive = false;
 
-  static String lastResponse = "Ready. Connect via USB OTG.";
+  static String lastResponse = "Ready. Connect XFire HID via USB OTG.";
   static String terminalLog = "";
   static StreamController<String> logController =
       StreamController<String>.broadcast();
@@ -59,116 +110,133 @@ class SerialService {
     }
   }
 
+  static Future<List<HidDeviceInfo>> listHidDevices() async {
+    final dev = await DfuService.findHidDevice();
+    if (dev == null) return const [];
+    return [HidDeviceInfo.fromMap(dev)];
+  }
+
+  static Future<void> _startReadLoop() async {
+    if (_pollActive) return;
+    _pollActive = true;
+    unawaited(() async {
+      while (_pollActive && isConnected && isHidOpen) {
+        try {
+          final Uint8List? pkt = await DfuService.readHidPacket(timeoutMs: 120);
+          if (!_pollActive || !isConnected || !isHidOpen) break;
+          if (pkt != null && pkt.isNotEmpty) {
+            handleIncomingData(pkt);
+          }
+        } on PlatformException catch (e) {
+          if (_pollActive && isConnected) {
+            appendLog(">> HID READ ERROR: ${e.message ?? e.code}\n");
+            await _closeInternal(statusMessage: "HID Disconnected");
+          }
+          break;
+        } catch (_) {
+          if (!_pollActive || !isConnected || !isHidOpen) break;
+          await Future.delayed(const Duration(milliseconds: 50));
+        }
+      }
+      _pollActive = false;
+    }());
+  }
+
   static Future<bool> connectDevice(
-    UsbDevice device, {
-    int baudRate = 115200,
+    HidDeviceInfo device, {
     bool autoDisconnectIfSame = false,
   }) {
     return _enqueue<bool>(() async {
       final bool isSameDevice = isConnected &&
+          isHidOpen &&
           activeDevice != null &&
-          usbPort != null &&
-          ((device.deviceId != null && activeDevice!.deviceId == device.deviceId) ||
-              activeDevice!.deviceName == device.deviceName);
+          activeDevice!.deviceId == device.deviceId;
 
       if (isSameDevice && autoDisconnectIfSame) {
-        await _closeInternal(statusMessage: "USB Disconnected");
+        await _closeInternal(statusMessage: "HID Disconnected");
         return false;
       }
 
-      await _closeInternal(statusMessage: "Reconnecting USB...");
+      await _closeInternal(statusMessage: "Reconnecting HID...");
 
-      UsbPort? port;
       try {
-        port = await device.create();
-        if (port == null) {
-          lastResponse = "Failed to create USB port";
-          appendLog(">> ERROR: Cannot create port for ${device.deviceName}\n");
+        if (!device.hasPermission) {
+          final granted = await DfuService.requestHidPermission();
+          if (!granted) {
+            lastResponse = "USB HID permission denied";
+            appendLog(">> ERROR: USB HID permission denied for ${device.productName}\n");
+            _notifyTelemetry();
+            return false;
+          }
+          await Future.delayed(const Duration(milliseconds: 200));
+        }
+
+        final openedInfo = await DfuService.openHidSession();
+        if (openedInfo == null) {
+          lastResponse = "Failed to open XFire HID";
+          appendLog(">> ERROR: Failed to open XFire HID (${device.deviceName})\n");
           _notifyTelemetry();
           return false;
         }
 
-        final bool opened = await port.open();
-        if (!opened) {
-          try {
-            await port.close();
-          } catch (_) {}
-          lastResponse = "Failed to open serial device";
-          appendLog(">> ERROR: Failed to open serial device (${device.deviceName})\n");
-          _notifyTelemetry();
-          return false;
-        }
-
-        await port.setDTR(true);
-        await port.setRTS(true);
-        await port.setPortParameters(
-          baudRate,
-          UsbPort.DATABITS_8,
-          UsbPort.STOPBITS_1,
-          UsbPort.PARITY_NONE,
+        final pktSize = (openedInfo['packetSize'] as num?)?.toInt() ?? hidPacketSize;
+        activeDevice = HidDeviceInfo(
+          deviceId: device.deviceId,
+          deviceName: device.deviceName,
+          productName: (openedInfo['productName'] as String?) ?? device.productName,
+          vid: device.vid,
+          pid: device.pid,
+          hasPermission: true,
+          hasInEndpoint: device.hasInEndpoint,
+          hasOutEndpoint: device.hasOutEndpoint,
+          packetSize: pktSize,
         );
-
-        final Stream<Uint8List>? stream = port.inputStream;
-        if (stream == null) {
-          try {
-            await port.close();
-          } catch (_) {}
-          lastResponse = "Input stream unavailable";
-          appendLog(">> ERROR: USB input stream is null\n");
-          _notifyTelemetry();
-          return false;
-        }
-
-        usbPort = port;
-        activeDevice = device;
+        isHidOpen = true;
         isConnected = true;
-        lastResponse = "Connected: ${device.deviceName}";
-        appendLog(">> CONNECTED: ${device.deviceName} @ $baudRate baud\n");
-
-        usbSubscription = stream.listen(
-          (Uint8List data) => handleIncomingData(data),
-          onError: (Object error) {
-            appendLog(">> USB STREAM ERROR: $error\n");
-            unawaited(disconnect());
-          },
-          onDone: () {
-            appendLog(">> USB STREAM CLOSED\n");
-            unawaited(disconnect());
-          },
-          cancelOnError: true,
+        lastResponse = "Connected HID: ${activeDevice!.productName} (${pktSize}B)";
+        appendLog(
+          ">> CONNECTED HID: ${activeDevice!.productName} [${activeDevice!.vidHex}:${activeDevice!.pidHex}] @ ${pktSize}B\n",
         );
 
+        await _startReadLoop();
         _notifyTelemetry();
         return true;
       } catch (e) {
-        try {
-          await port?.close();
-        } catch (_) {}
-        usbPort = null;
-        activeDevice = null;
-        isConnected = false;
-        lastResponse = "Serial connection error: $e";
-        appendLog(">> ERROR: Serial connect failed: $e\n");
+        await _closeInternal(statusMessage: "HID Connection Error");
+        lastResponse = "HID connection error: $e";
+        appendLog(">> ERROR: HID connect failed: $e\n");
         _notifyTelemetry();
         return false;
       }
     });
   }
 
+  static Future<bool> _writeUtf8Chunks(String text) async {
+    final rawBytes = utf8.encode(text);
+    final int chunkCap = (activeDevice?.packetSize ?? hidPacketSize).clamp(1, hidPacketSize);
+    int offset = 0;
+    while (offset < rawBytes.length) {
+      final int end = math.min(offset + chunkCap, rawBytes.length);
+      final chunk = Uint8List.fromList(rawBytes.sublist(offset, end));
+      await DfuService.sendHidPacket(chunk, timeoutMs: 500);
+      offset = end;
+    }
+    return true;
+  }
+
   static Future<bool> sendCommand(String cmd) {
     return _enqueue<bool>(() async {
-      if (!isConnected || usbPort == null) {
-        appendLog(">> ERROR: USB Device not connected (cmd: $cmd)\n");
+      if (!isConnected || !isHidOpen) {
+        appendLog(">> ERROR: HID Device not connected (cmd: $cmd)\n");
         return false;
       }
       try {
-        final bytes = Uint8List.fromList(utf8.encode('$cmd\n'));
-        await usbPort!.write(bytes);
+        await _writeUtf8Chunks('$cmd\n');
         appendLog(">> $cmd\n");
         return true;
       } catch (e) {
-        appendLog(">> WRITE ERROR ($cmd): $e\n");
-        await _closeInternal(statusMessage: "USB Write Error");
+        appendLog(">> HID WRITE ERROR ($cmd): $e\n");
+        await _closeInternal(statusMessage: "HID Write Error");
         return false;
       }
     });
@@ -176,8 +244,8 @@ class SerialService {
 
   static Future<bool> sendBatchConfig(List<String> params) {
     return _enqueue<bool>(() async {
-      if (!isConnected || usbPort == null) {
-        appendLog(">> ERROR: USB Device not connected (batch config)\n");
+      if (!isConnected || !isHidOpen) {
+        appendLog(">> ERROR: HID Device not connected (batch config)\n");
         return false;
       }
       try {
@@ -189,12 +257,12 @@ class SerialService {
         }
         sb.writeln('"');
         final String payload = sb.toString();
-        await usbPort!.write(Uint8List.fromList(utf8.encode(payload)));
+        await _writeUtf8Chunks(payload);
         appendLog(">> $payload");
         return true;
       } catch (e) {
-        appendLog(">> BATCH WRITE ERROR: $e\n");
-        await _closeInternal(statusMessage: "USB Write Error");
+        appendLog(">> HID BATCH WRITE ERROR: $e\n");
+        await _closeInternal(statusMessage: "HID Write Error");
         return false;
       }
     });
@@ -202,7 +270,16 @@ class SerialService {
 
   static void handleIncomingData(Uint8List data) {
     if (data.isEmpty) return;
-    final String incoming = utf8.decode(data, allowMalformed: true);
+    // Отбрасываем хвостовые нулевые байты фиксированного 64-байтного HID-репорта
+    int actualLen = data.length;
+    while (actualLen > 0 && data[actualLen - 1] == 0) {
+      actualLen--;
+    }
+    if (actualLen == 0) return;
+
+    final String incoming = utf8.decode(data.sublist(0, actualLen), allowMalformed: true);
+    if (incoming.trim().isEmpty) return;
+
     terminalLog += incoming;
 
     final List<String> lines = incoming
@@ -218,32 +295,15 @@ class SerialService {
     _notifyTelemetry();
   }
 
-  static Future<void> _closeInternal({String statusMessage = "USB Disconnected"}) async {
-    final sub = usbSubscription;
-    final port = usbPort;
-
-    usbSubscription = null;
-    usbPort = null;
-    activeDevice = null;
+  static Future<void> _closeInternal({String statusMessage = "HID Disconnected"}) async {
+    _pollActive = false;
     isConnected = false;
+    isHidOpen = false;
+    activeDevice = null;
 
-    if (sub != null) {
-      try {
-        await sub.cancel();
-      } catch (_) {}
-    }
-
-    if (port != null) {
-      try {
-        await port.setDTR(false);
-      } catch (_) {}
-      try {
-        await port.setRTS(false);
-      } catch (_) {}
-      try {
-        await port.close();
-      } catch (_) {}
-    }
+    try {
+      await DfuService.closeHidSession();
+    } catch (_) {}
 
     lastResponse = statusMessage;
     appendLog(">> $statusMessage\n");
@@ -252,7 +312,7 @@ class SerialService {
 
   static Future<void> disconnect() {
     return _enqueue<void>(() async {
-      await _closeInternal(statusMessage: "USB Disconnected");
+      await _closeInternal(statusMessage: "HID Disconnected");
     });
   }
 
@@ -264,7 +324,7 @@ class SerialService {
 }
 
 // ==========================================
-// СЕРВИС ПРОШИВКИ ПО DFU (METHOD CHANNEL)
+// СЕРВИС DFU И HID (METHOD CHANNEL)
 // ==========================================
 class DfuService {
   static const MethodChannel _channel = MethodChannel('xfire/dfu');
@@ -295,7 +355,7 @@ class DfuService {
     });
   }
 
-  static Future<dynamic> findDfuDevice() async {
+  static Future?> findDfuDevice() async {
     _ensureInitialized();
     final dynamic res = await _channel
         .invokeMethod('findDfuDevice')
@@ -314,12 +374,74 @@ class DfuService {
     return granted == true;
   }
 
+  static Future?> findHidDevice() async {
+    _ensureInitialized();
+    final dynamic res = await _channel
+        .invokeMethod('findHidDevice')
+        .timeout(const Duration(seconds: 5));
+    if (res is Map) {
+      return Map.from(res);
+    }
+    return null;
+  }
+
+  static Future<bool> requestHidPermission() async {
+    _ensureInitialized();
+    final dynamic granted = await _channel
+        .invokeMethod('requestHidPermission')
+        .timeout(const Duration(seconds: 35));
+    return granted == true;
+  }
+
+  static Future?> openHidSession() async {
+    _ensureInitialized();
+    final dynamic res = await _channel
+        .invokeMethod('openHidSession')
+        .timeout(const Duration(seconds: 5));
+    if (res is Map) {
+      return Map.from(res);
+    }
+    return null;
+  }
+
+  static Future<void> closeHidSession() async {
+    _ensureInitialized();
+    await _channel
+        .invokeMethod('closeHidSession')
+        .timeout(const Duration(seconds: 3));
+  }
+
+  static Future<int> sendHidPacket(Uint8List data, {int timeoutMs = 500}) async {
+    _ensureInitialized();
+    final dynamic written = await _channel
+        .invokeMethod('sendHidPacket', {
+          'data': data,
+          'timeoutMs': timeoutMs,
+        })
+        .timeout(const Duration(seconds: 3));
+    return (written as num?)?.toInt() ?? 0;
+  }
+
+  static Future<Uint8List?> readHidPacket({int timeoutMs = 200}) async {
+    _ensureInitialized();
+    final dynamic res = await _channel
+        .invokeMethod('readHidPacket', {
+          'timeoutMs': timeoutMs,
+        })
+        .timeout(const Duration(seconds: 3));
+    if (res is Uint8List) return res;
+    if (res is List) {
+      return Uint8List.fromList(res.map((e) => (e as num).toInt()).toList());
+    }
+    return null;
+  }
+
   /// Строго по порядку:
-  /// 1. Отключаем USB Serial, чтобы не было конфликта на шине
-  /// 2. Находим DFU-устройство
+  /// 1. Закрываем активную HID-сессию, чтобы освободить шину USB
+  /// 2. Находим DFU-устройство (STM32F411)
   /// 3. Запрашиваем и дожидаемся USB-разрешения ДО загрузки прошивки и DFU_GETSTATUS
-  /// 4. Только после подтверждения разрешения читаем .bin и запускаем flashF401
-  static Future<void> flashF401({
+  /// 4. Только после подтверждения разрешения читаем .bin и запускаем flashF411
+  static Future<void> flashF411({
     Uint8List? bytes,
     String assetPath = 'assets/fc401.bin',
     int startAddress = 0x08000000,
@@ -334,33 +456,30 @@ class DfuService {
     _activeOnProgress = onProgress;
 
     try {
-      if (SerialService.isConnected || SerialService.usbPort != null) {
-        onProgress?.call("Освобождение USB Serial перед DFU...", 0.01);
+      if (SerialService.isConnected || SerialService.isHidOpen) {
+        onProgress?.call("Освобождение HID-сессии перед DFU...", 0.01);
         try {
           await SerialService.disconnect().timeout(const Duration(seconds: 3));
         } catch (_) {}
         await Future.delayed(const Duration(milliseconds: 250));
       }
 
-      onProgress?.call("Поиск STM32F401 в режиме DFU...", 0.02);
+      onProgress?.call("Поиск STM32F411 в режиме DFU...", 0.02);
       final dynamic dev = await findDfuDevice();
       if (dev == null) {
         throw Exception(
-          "DFU-устройство не найдено.\nПереведите F401 в DFU (BOOT0=1 + RESET).",
+          "DFU-устройство не найдено.\nПереведите STM32F411 в DFU (BOOT0=1 + RESET).",
         );
       }
 
-      // Шаг 1: строго сначала запрос и ожидание ответа по USB-разрешению
       onProgress?.call("Ожидание USB-разрешения для DFU...", 0.05);
       final bool granted = await requestPermission();
       if (!granted) {
         throw Exception("Доступ к USB DFU не предоставлен.");
       }
 
-      // Небольшая пауза после закрытия системного диалога разрешений
       await Future.delayed(const Duration(milliseconds: 250));
 
-      // Шаг 2: только после получения разрешения читаем прошивку
       onProgress?.call("Разрешение получено. Чтение $assetPath...", 0.08);
       Uint8List firmware = bytes ?? Uint8List(0);
       if (firmware.isEmpty) {
@@ -371,10 +490,9 @@ class DfuService {
         throw Exception("Файл прошивки ($assetPath) пуст.");
       }
 
-      // Шаг 3: запускаем саму DFU-заливку
-      onProgress?.call("Запуск DFU-загрузки...", 0.10);
+      onProgress?.call("Запуск DFU-загрузки STM32F411...", 0.10);
       await _channel
-          .invokeMethod('flashF401', {
+          .invokeMethod('flashF411', {
             'firmware': firmware,
             'startAddress': startAddress,
           })
@@ -386,6 +504,19 @@ class DfuService {
       _isFlashingInProgress = false;
     }
   }
+
+  static Future<void> flashF401({
+    Uint8List? bytes,
+    String assetPath = 'assets/fc401.bin',
+    int startAddress = 0x08000000,
+    void Function(String status, double progress)? onProgress,
+  }) =>
+      flashF411(
+        bytes: bytes,
+        assetPath: assetPath,
+        startAddress: startAddress,
+        onProgress: onProgress,
+      );
 }
 
 class DfuProgressEvent {
@@ -706,11 +837,11 @@ class _XFireBatchApplyCardState extends State<XFireBatchApplyCard> {
 
   Future<void> _handleTap() async {
     if (_isSending) return;
-    if (!SerialService.isConnected || SerialService.usbPort == null) {
+    if (!SerialService.isConnected || !SerialService.isHidOpen) {
       showAppDialog(
         context,
         "Ошибка соединения",
-        "Устройство не подключено\nпо USB!",
+        "HID-устройство не подключено\nпо USB!",
         isError: true,
       );
       return;
@@ -725,13 +856,13 @@ class _XFireBatchApplyCardState extends State<XFireBatchApplyCard> {
         showAppDialog(
           context,
           "Пакет настроек",
-          "Конфигурация успешно\nотправлена!",
+          "Конфигурация успешно\nотправлена по HID!",
         );
       } else {
         showAppDialog(
           context,
           "Ошибка отправки",
-          "Не удалось отправить пакет\nнастроек по USB.",
+          "Не удалось отправить пакет\nнастроек по USB HID.",
           isError: true,
         );
       }
@@ -914,7 +1045,7 @@ class _XFireFlashCardState extends State<XFireFlashCard> {
       });
       if (mounted) {
         setState(() {
-          _statusState = "Прошивка F401 по DFU завершена\n(v3.27)!";
+          _statusState = "Прошивка STM32F411 по DFU завершена\n(v3.27)!";
           _progress = 1.0;
         });
         showAppDialog(context, "Успех", "${widget.targetName}\nуспешно прошит по DFU!");
